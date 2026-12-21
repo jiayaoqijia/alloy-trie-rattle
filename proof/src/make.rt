@@ -6,8 +6,9 @@
 use trie::{longest, node, prefix, shared, under, Entry};
 
 ghost { from Rattle.trie.specs use Entry, root as root_of };
+ghost { from Rattle.proof.specs.Laws use path_nodes };
 ghost { from Rattle.proof.specs.Lemmas.Making use way };
-ghost { from Rattle.proof.specs.Lemmas.Binding use listed };
+ghost { from Rattle.proof.specs.Lemmas.Trees use listed };
 
 /// Adds this node, unless it is so short that the node above it has all of it.
 fn put(nodes: &mut Vec<Vec<u8>>, encoded: Vec<u8>)
@@ -43,7 +44,8 @@ fn descend(entries: &[Entry], level: usize, key: &[u8], fuel: usize, nodes: &mut
 /// The nodes that prove what this key has in the trie of these entries, from the root down: its value, or that it has
 /// none. Both keys are in nibbles, which are numbers below 16. The entries' keys have to differ.
 pub fn prove(entries: &[Entry], key: &[u8]) -> Vec<Vec<u8>>
-    ensures {
+    ensures nodes { result ≡ path_nodes entries.now key.now }
+    ensures proves {
         specs.Entries entries.now → specs.Proves result (root_of entries.now) key.now (specs.find key.now entries.now)
     }
 {

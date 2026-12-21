@@ -1,0 +1,65 @@
+-- Copyright 2026 The alloy-rlp-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What it means to write a value, and to read one from the front of some bytes. `encoding` gives the bytes of a value,
+-- and `fits` says which values the type has. Clauses see a `u8` as a number, so there it is `n < 256`.
+
+from Prim.Native.Nat use min, ℕ, ◌-◌, ◌<◌, ◌^◌
+from Rattle.alloy_rlp.specs.Strings use sequence, string
+from native.List use get_elem?, length
+from std.Bool use Bool, cond
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- The encodings of the items, one after the other
+abbrev pub all_of : {A : Type 0} (encoding : A → List ℕ) → List A → List ℕ
+all_of encoding [] = []
+all_of encoding (item ∷ items) = encoding item ++ all_of encoding items
+
+-- A list of values
+abbrev pub list : {A : Type 0} (encoding : A → List ℕ) → List A → List ℕ
+list encoding items = sequence (all_of encoding items)
+
+-- What a header and its payload are together
+abbrev pub item : (is_list : Bool) (payload : List ℕ) → List ℕ
+item is_list payload = cond is_list (sequence payload) (string payload)
+
+-- A length as a `usize`. If it is too large for one, it is the largest one.
+abbrev pub as_usize : ℕ → ℕ
+as_usize size = min size (2 ^ 64 - 1)
+
+-- ---- Which values a type has
+
+abbrev pub Each : {A : Type 0} (fits : A → Type 0) → List A → Type 0
+Each fits items = (index : ℕ) (it : _) → get_elem? items index ≡ some it → fits it
+
+abbrev pub AreBytes : List ℕ → Type 0
+AreBytes = Each (λ byte. byte < 2 ^ 8)
+
+-- ---- Reading `it` from the front of `before`, which leaves `after`
+
+-- An accepted input begins with the encoding of the result.
+abbrev pub Reads : {A : Type 0} (encoding : A → List ℕ) (fits : A → Type 0) (before : List ℕ) (it : A) (after : List ℕ)
+    → Type 0
+Reads encoding fits before it after = fits it × (before ≡ encoding it ++ after)
+
+-- No other value has an encoding with which it begins.
+abbrev pub Only : {A : Type 0} (encoding : A → List ℕ) (fits : A → Type 0) (before : List ℕ) (it : A) (after : List ℕ)
+    → Type 0
+Only encoding fits before it after =
+    (other : _) (rest : List ℕ) → fits other → before ≡ encoding other ++ rest → (it ≡ other) × (after ≡ rest)
+
+-- It doesn't begin with the encoding of any value.
+abbrev pub None_fits : {A : Type 0} (encoding : A → List ℕ) (fits : A → Type 0) (before : List ℕ) → Type 0
+None_fits encoding fits before = (it : _) (rest : List ℕ) → fits it → before ≢ encoding it ++ rest
+
+-- ---- While a list is read: `values` came from the front of `items`, and `left` is what follows.
+
+-- Every way to read all of `items` begins with `values`, and goes on with items that `left` holds.
+abbrev pub Forced : {A : Type 0} (encoding : A → List ℕ) (fits : A → Type 0) (items : List ℕ) (values : List A)
+    (left : List ℕ) → Type 0
+Forced encoding fits items values left =
+    (others : _) → Each fits others → items ≡ all_of encoding others →
+    (more : List _) × (others ≡ values ++ more) × (left ≡ all_of encoding more)

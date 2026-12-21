@@ -4,7 +4,7 @@
 -- `node` in two steps: first a tree, and then its bytes. Proofs go by induction on the tree.
 
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.rlp.specs use sequence, string
+from Rattle.alloy_rlp.specs use sequence, string
 from Rattle.trie.specs use Entry, child, compact, each, ended, least, node, prefix, shared, under
 from Rattle.trie.specs.Lemmas.Order use shared_long
 from native.Bool use eqb, ltb

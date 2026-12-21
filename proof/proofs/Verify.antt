@@ -17,7 +17,7 @@ from Rattle.proof.specs.Laws use sound
 from Rattle.proof.specs.Lemmas.Walking use
     Leads, Next, Walk, goes_on, hash_tail, link_hash, nothing_left, shows_go, shows_stop, stop_here, used_all, walk_inside,
     walk_next, walk_starts
-from Rattle.rlp.specs use string
+from Rattle.alloy_rlp.specs use string
 from native.List use drop, get_elem?, length, length-append
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌

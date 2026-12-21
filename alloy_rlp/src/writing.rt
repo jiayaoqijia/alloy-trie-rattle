@@ -1,3 +1,7 @@
+// Copyright 2026 The evm-rattle Authors
+// Copyright 2026 The alloy-rlp-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Writes items after what is already there.
 
 use word::U256;
@@ -13,7 +17,7 @@ fn put_digits(out: &mut Vec<u8>, number: U256)
 }
 
 /// What comes before `size` bytes
-fn put_header(out: &mut Vec<u8>, base: u8, size: usize)
+pub(crate) fn put_header(out: &mut Vec<u8>, base: u8, size: usize)
     requires { base ≤ 0xc0 }
     ensures { out.new ≡ out.old ++ specs.header base size }
 {
@@ -26,6 +30,7 @@ fn put_header(out: &mut Vec<u8>, base: u8, size: usize)
     put_digits(out, number);
 }
 
+/// A string of bytes
 pub fn put_string(out: &mut Vec<u8>, bytes: &[u8])
     ensures { out.new ≡ out.old ++ specs.string bytes.now }
 {
@@ -43,10 +48,27 @@ pub fn put_list(out: &mut Vec<u8>, items: &[u8])
     out.extend_from_slice(items);
 }
 
+/// A number, in as few bytes as it needs
 pub fn put_number(out: &mut Vec<u8>, number: U256)
     ensures { out.new ≡ out.old ++ specs.number number }
 {
     put_string(out, &number.to_be_bytes()[32 - number.byte_length() as usize..]);
+}
+
+/// As `put_number`, but for numbers that fit into 16 bytes
+#[inline]
+pub fn put_uint(out: &mut Vec<u8>, number: u128)
+    ensures { out.new ≡ out.old ++ specs.number number }
+{
+    if number == 0 {
+        out.push(STRING);
+    } else if number < 0x80 {
+        out.push(number as u8);
+    } else {
+        let zeros = number.leading_zeros() as usize / 8;
+        out.push(STRING + (16 - zeros) as u8);
+        out.extend_from_slice(&number.to_be_bytes()[zeros..]);
+    }
 }
 
 /// A number in exactly `size` bytes

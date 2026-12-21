@@ -5,6 +5,7 @@
 
 use keccak::keccak256;
 
+ghost { from Rattle.proof.specs.Laws use path_nodes };
 ghost { from Rattle.trie.specs use Entry, root as root_of };
 
 use crate::step::{step, Step};
@@ -89,7 +90,8 @@ pub fn verify_proof(root: &[u8; 32], key: &[u8], expected: Option<&[u8]>, proof:
     ensures refused { (why : _) → result ≡ Err why → ¬ specs.Proves proof.now root.now key.now (specs.seen expected) }
     ensures sound {
         result ≡ Ok tt → (entries : List Entry) → specs.Entries entries → root.now ≡ root_of entries →
-        (specs.seen expected ≡ specs.find key.now entries) ⊎ specs.Collision (specs.read proof.now)
+        (specs.seen expected ≡ specs.find key.now entries)
+        ⊎ specs.Collision (specs.read proof.now) (path_nodes entries key.now)
     }
 {
     let found = proven_value(root, key, proof)?;

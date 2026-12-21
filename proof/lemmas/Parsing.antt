@@ -6,9 +6,9 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.proof.specs use
     Link, Links, Nibbles, Node, Valid, branch, empty, extension, joined, leaf, written
-from Rattle.rlp.specs use header, sequence, string
-from Rattle.rlp.specs.Lemmas.Headers use header_is
-from Rattle.rlp.specs.Lemmas.Unique use form, sequence_only, string_only
+from Rattle.alloy_rlp.specs use header, sequence, string
+from Rattle.alloy_rlp.specs.Lemmas.Headers use header_is
+from Rattle.alloy_rlp.specs.Lemmas.Unique use form, sequence_only, string_only
 from Rattle.trie.specs use compact, nibbles, pairs
 from native.Bool use eqb
 from native.List use drop, get_or, length, length-append

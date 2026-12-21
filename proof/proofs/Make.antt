@@ -9,7 +9,7 @@ from Rattle.core.specs.Lemmas.Auto use with_elements
 use Rattle.proof.crate.needs as needs
 from Rattle.proof.specs use Proves, find
 from Rattle.proof.specs.Laws use complete, path_nodes
-from Rattle.proof.specs.Lemmas.Binding use listed
+from Rattle.proof.specs.Lemmas.Trees use listed
 from Rattle.proof.specs.Lemmas.Making use way, way_ends, way_stem, way_whole
 from Rattle.trie.specs use Entry, longest, node, prefix, root, shared
 from Rattle.trie.specs.Lemmas.Nodes use prefix_fits
@@ -73,8 +73,8 @@ make-descend-returns-then-same-gt0 known =
           ∙ ap (λ it. old ++ it) (sym (step ∙ ap (λ it. cond it here []) no_))
     ]
 
-pub make-prove-returns {𝓁} : needs.make-prove-returns-goal {𝓁}
-make-prove-returns known each =
+pub make-prove-returns-clause-nodes {𝓁} : needs.make-prove-returns-clause-nodes-goal {𝓁}
+make-prove-returns-clause-nodes known =
     let entries = known.args.entries.now in
     let key = known.args.key.now in
     let whole : known.borrow-descend.new ≡ node (longest entries 0) entries 0 ∷ way (longest entries 0) entries 0 key =
@@ -83,5 +83,11 @@ make-prove-returns known each =
           (known.push.ensures.value ∙ ap₂ (λ (a : List (List ℕ)) (b : List ℕ). a ++ b ∷ []) known.new-nodes.ensures.value
             (known.node.ensures.value ∙ ap (λ n. node n entries 0) known.longest-fuel.ensures.value))
           known.longest-fuel.ensures.value in
-    subst (λ it. Proves it (root entries) key (find key entries)) (sym (whole ∙ way_whole entries key))
+    whole ∙ way_whole entries key
+
+pub make-prove-returns-clause-proves {𝓁} : needs.make-prove-returns-clause-proves-goal {𝓁}
+make-prove-returns-clause-proves known each =
+    let entries = known.args.entries.now in
+    let key = known.args.key.now in
+    subst (λ it. Proves it (root entries) key (find key entries)) (sym (make-prove-returns-clause-nodes known))
       (complete entries key each)

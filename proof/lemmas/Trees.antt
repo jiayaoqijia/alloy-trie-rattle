@@ -10,8 +10,8 @@ from Rattle.proof.specs use
     Link, Links, Nibbles, Node, Shows, Step, Valid, begins, branch, empty, ends, extension, go, hashed, held, inside,
     joined, leaf, same, stop, to_link, visit, written
 from Rattle.proof.specs.Lemmas.Parsing use joined_append
-from Rattle.rlp.specs use header, sequence, string
-from Rattle.rlp.specs.Lemmas.Unique use form
+from Rattle.alloy_rlp.specs use header, sequence, string
+from Rattle.alloy_rlp.specs.Lemmas.Unique use form
 from Rattle.trie.specs use child, compact, each
 from Rattle.trie.specs.Lemmas.Tree use Tree, bare, bytes, fork, stem, stuck, tip
 from native.Bool use eqb, ltb
@@ -155,11 +155,25 @@ at_link inner sound (suc count) n small =
 -- ---- One node of a tree
 
 -- The search ends in this node with the right answer, or goes on in a node below it.
+abbrev pub listed : (encoded : List ℕ) → List (List ℕ)
+listed encoded = cond (ltb (length encoded) 32) [] (encoded ∷ [])
+
+-- The nodes below this one on the way of `path` that have a hash
+abbrev pub trace : Tree → (path : List ℕ) → List (List ℕ)
+trace bare _ = []
+trace stuck _ = []
+trace (tip _ _) _ = []
+trace (stem part inner) path =
+  cond (begins part path) (listed (bytes inner) ++ trace inner (drop (length part) path)) []
+trace (fork _ _) [] = []
+trace (fork inner _) (nibble ∷ rest) =
+  cond (ltb nibble 16) (listed (bytes (inner nibble)) ++ trace (inner nibble) rest) []
+
 abbrev pub Follows : Tree → (path : List ℕ) → Type 0
 Follows tree path =
     (visit (top tree) path ≡ stop (get tree path))
     ⊎ ((below : Tree) × (rest : List ℕ) × Sound below × (visit (top tree) path ≡ go (child (bytes below)) rest)
-      × (get tree path ≡ get below rest))
+      × (get tree path ≡ get below rest) × (trace tree path ≡ listed (bytes below) ++ trace below rest))
 
 pub follows : (tree : Tree) (path : List ℕ) → Sound tree → Follows tree path
 follows bare _ _ = inl refl
@@ -171,7 +185,8 @@ follows (stem part inner) path sound = both (begins part path) refl
     both true yes_ =
       inr (inner , drop (length part) path , sound.2
         , ap (λ it. cond it (go (child (bytes inner)) (drop (length part) path)) (stop none)) yes_
-        , ap (λ it. cond it (get inner (drop (length part) path)) none) yes_)
+        , ap (λ it. cond it (get inner (drop (length part) path)) none) yes_
+        , ap (λ it. cond it (listed (bytes inner) ++ trace inner (drop (length part) path)) []) yes_)
     both false no_ =
       inl (ap (λ it. cond it (go (child (bytes inner)) (drop (length part) path)) (stop none)) no_
         ∙ ap (λ it. stop (cond it (get inner (drop (length part) path)) none)) (sym no_))
@@ -183,7 +198,8 @@ follows (fork inner value) (nibble ∷ rest) sound =
           let yes_ : ltb nibble 16 ≡ true = grind only (small) in
           inr (inner nibble , rest , sound nibble
             , ap (λ it. to_link it rest) (at_link inner sound 16 nibble small)
-            , ap (λ it. cond it (get (inner nibble) rest) none) yes_)
+            , ap (λ it. cond it (get (inner nibble) rest) none) yes_
+            , ap (λ it. cond it (listed (bytes (inner nibble)) ++ trace (inner nibble) rest) []) yes_)
       | inr large ↦
           let no_ : ltb nibble 16 ≡ false = grind only (large) in
           inl (ap (λ it. to_link it rest)

@@ -4,7 +4,7 @@ mod Nodes ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use with_elements
 from Rattle.keccak.specs use keccak256
-from Rattle.rlp.specs use sequence, string
+from Rattle.alloy_rlp.specs use sequence, string
 use Rattle.trie.crate.needs as needs
 from Rattle.trie.specs use Entry, child, compact, each, ended, node, prefix, under
 from Rattle.trie.specs.Lemmas.Nodes use node_more, node_one, prefix_fits, under_longer

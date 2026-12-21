@@ -1,14 +1,21 @@
-//! Reads one item from the front of some bytes. Each thing has just one encoding, and any other is refused.
+// Copyright 2026 The evm-rattle Authors
+// Copyright 2026 The alloy-rlp-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
 
+//! Reads one item from the front of some bytes, and gives it with what comes after it. Each thing has just one encoding,
+//! and any other is refused.
+
+use core::slice::copy_chunk_at;
 use word::U256;
 
 ghost { from Rattle.core.specs.Numbers.Bits use of_big_endian };
-ghost { from native.List use drop, length };
+ghost { from native.List use drop, length, take };
 
 const STRING: u8 = 0x80;
 const LIST: u8 = 0xc0;
 
 /// Reads what comes before a string or a list: where its content starts, and its length. The content has to be there.
+#[inline]
 fn header(input: &[u8], base: u8) -> Option<(usize, usize)>
     requires { (base ≡ 0x80) ⊎ (base ≡ 0xc0) }
     ensures found {
@@ -44,6 +51,7 @@ fn header(input: &[u8], base: u8) -> Option<(usize, usize)>
 }
 
 /// The string that comes first, and what comes after it
+#[inline]
 pub fn string(input: &[u8]) -> Option<(&[u8], &[u8])>
     ensures found { (it : _) → result ≡ Some it → input.now ≡ specs.string it.0.now ++ it.1.now }
     ensures only {
@@ -64,6 +72,7 @@ pub fn string(input: &[u8]) -> Option<(&[u8], &[u8])>
 }
 
 /// The encoded items of the list that comes first, and what comes after it
+#[inline]
 pub fn list(input: &[u8]) -> Option<(&[u8], &[u8])>
     ensures found { (it : _) → result ≡ Some it → input.now ≡ specs.sequence it.0.now ++ it.1.now }
     ensures only {
@@ -105,6 +114,57 @@ pub fn number(input: &[u8], most: usize) -> Option<(U256, &[u8])>
         return None;
     }
     Some((of_digits(digits), rest))
+}
+
+/// The number with these bytes, the highest first
+#[inline]
+fn of_few_digits(digits: &[u8]) -> u128
+    requires { length digits.now ≤ 16 }
+    ensures { result ≡ of_big_endian digits.now }
+{
+    let mut number: u128 = 0;
+    let mut i = 0;
+    while i < digits.len() {
+        number = number * 256 + digits[i] as u128;
+        i += 1;
+    }
+    number
+}
+
+/// The number with the `size` bytes from `at` on. If it can, it takes eight bytes at once and drops those that follow.
+#[inline]
+fn digits_at(input: &[u8], at: usize, size: usize) -> u128
+    requires { at + size ≤ length input.now }
+    requires { size ≤ 16 }
+    ensures { result ≡ of_big_endian (take size (drop at input.now)) }
+{
+    if size > 0 && size <= 8 && input.len() - at >= 8 {
+        let word = u64::from_be_bytes(copy_chunk_at::<u8, 8>(input, at));
+        return (word >> (64 - 8 * size as u32)) as u128;
+    }
+    of_few_digits(&input[at..at + size])
+}
+
+/// As `number`, but for numbers of no more than 16 bytes
+#[inline]
+pub fn uint(input: &[u8], most: usize) -> Option<(u128, &[u8])>
+    requires { most ≤ 16 }
+    ensures found {
+        (it : _) → result ≡ Some it → (input.now ≡ specs.number it.0 ++ it.1.now) × (it.0 < 256 ^ most)
+    }
+    ensures only {
+        (it : _) → result ≡ Some it → (n : ℕ) (rest : List ℕ) → n < 256 ^ most →
+        input.now ≡ specs.number n ++ rest → (it.0 ≡ n) × (it.1.now ≡ rest)
+    }
+    ensures missing {
+        result ≡ None → (n : ℕ) (rest : List ℕ) → n < 256 ^ most → input.now ≢ specs.number n ++ rest
+    }
+{
+    let (digits, rest) = string(input)?;
+    if digits.len() > most || (digits.len() > 0 && digits[0] == 0) {
+        return None;
+    }
+    Some((digits_at(input, input.len() - rest.len() - digits.len(), digits.len()), rest))
 }
 
 /// The number of exactly `size` bytes that comes first, and what comes after it

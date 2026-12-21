@@ -1,0 +1,33 @@
+// Copyright 2026 The evm-rattle Authors
+// Copyright 2026 The alloy-rlp-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! RLP, Ethereum's encoding of strings of bytes, of numbers, and of lists of these, with the interface of the Rust
+//! crate `alloy-rlp`
+//!
+//! `specs/Strings.antt` defines the encoding. An encoded value decodes to that value, only its one shortest encoding is
+//! accepted, and an accepted input is the encoding of what was returned. Nothing here panics, and everything ends.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod decode;
+mod encode;
+mod error;
+mod header;
+pub mod reading;
+#[cfg(test)]
+mod tests;
+pub mod writing;
+
+pub use decode::{Decodable, Rlp, decode_exact};
+pub use encode::{Bytes, Encodable, encode, encode_list, length_of_length, list_length};
+pub use error::{Error, Result};
+pub use header::Header;
+pub use word::U256;
+
+/// The first byte of an empty string
+pub const EMPTY_STRING_CODE: u8 = 0x80;
+
+/// The first byte of an empty list
+pub const EMPTY_LIST_CODE: u8 = 0xC0;

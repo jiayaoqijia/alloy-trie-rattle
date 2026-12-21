@@ -1,3 +1,6 @@
+-- Copyright 2026 The evm-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
@@ -7,5 +10,8 @@ from std.List use append-nil, append_assoc
 
 pub mod Reading
 pub mod Writing
+pub mod Encoding
+pub mod Decoding
+pub mod Checks
 
 pub ruleset default_tactic = (with_elements, elements, lengths, append-nil, append_assoc)

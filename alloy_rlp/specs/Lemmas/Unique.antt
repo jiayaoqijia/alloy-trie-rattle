@@ -1,10 +1,13 @@
+-- Copyright 2026 The evm-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
 -- No encoding is the beginning of another one, so bytes can be read in only one way.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
-from Rattle.rlp.specs use fixed, header, is_plain, number, sequence, shortest, string
-from Rattle.rlp.specs.Lemmas.Headers use Long, Short, header_is
-from Rattle.rlp.specs.Lemmas.Numbers use read_back, shortest_read
+from Rattle.alloy_rlp.specs.Strings use fixed, header, is_plain, number, sequence, shortest, string
+from Rattle.alloy_rlp.specs.Lemmas.Headers use Long, Short, header_is
+from Rattle.alloy_rlp.specs.Lemmas.Numbers use read_back, shortest_read
 from native.List use length, length-append
 from std.List use List, [], append_assoc, head-eq_of_cons-eq, tail-eq_of_cons-eq, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌

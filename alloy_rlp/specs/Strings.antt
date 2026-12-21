@@ -1,8 +1,8 @@
+-- Copyright 2026 The evm-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
 -- RLP, Ethereum's encoding of strings of bytes, of numbers, and of lists of these. Yellow Paper, appendix B.
 -- EELS: the package `ethereum_rlp`
-
--- A reviewer can skip `Lemmas`.
-pub mod Lemmas
 
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
 from Rattle.core.specs.Numbers.Bits use big_endian

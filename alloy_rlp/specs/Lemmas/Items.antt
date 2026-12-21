@@ -1,0 +1,150 @@
+-- Copyright 2026 The alloy-rlp-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Encodings are never empty, a string and a list start with different bytes, and what follows for lists of values
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.alloy_rlp.specs.Items use Each, Forced, None_fits, Only, all_of, item
+from Rattle.alloy_rlp.specs.Strings use header, sequence, string
+from Rattle.alloy_rlp.specs.Lemmas.Headers use view
+from Rattle.alloy_rlp.specs.Lemmas.Unique use form, sequence_only, string_only
+from native.List use get_elem?, length, length-append
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub header_some : (base size : ℕ) → 0 < length (header base size)
+header_some base size =
+    let cases : (size < 0x38) ⊎ (0x38 ≤ size) = omega in
+    elim cases [ inl small ↦ grind only (small) | inr large ↦ grind only (large) ]
+
+pub string_some : (bytes : List ℕ) → 0 < length (string bytes)
+string_some bytes =
+    elim (form bytes) [
+        inl one ↦ omega only (ap length one.3)
+      | inr long ↦
+          omega only (ap length long, length-append (header 0x80 (length bytes)) bytes, header_some 0x80 (length bytes))
+    ]
+
+pub sequence_some : (items : List ℕ) → 0 < length (sequence items)
+sequence_some items = omega only (length-append (header 0xc0 (length items)) items, header_some 0xc0 (length items))
+
+-- What the first byte of a header can be
+header_start : (base size : ℕ) (rest input : List ℕ) → length input < 2 ^ 64 → size ≤ length rest →
+    input ≡ header base size ++ rest →
+    (first : ℕ) × (get_elem? input 0 ≡ some first) × (base ≤ first) × (first < base + 0x40)
+header_start base size rest input limit fits same =
+    elim (view base size rest input limit fits same) [
+        inl short ↦ (base + size , ap (λ it. get_elem? it 0) short.1 , omega only , omega only (short.0))
+      | inr long ↦
+          (base + 0x38 + length long.1 , ap (λ it. get_elem? it 0) long.6 , omega only , omega only (long.4))
+    ]
+
+pub string_start : (bytes rest input : List ℕ) → length input < 2 ^ 64 → input ≡ string bytes ++ rest →
+    (first : ℕ) × (get_elem? input 0 ≡ some first) × (first < 0xc0)
+string_start bytes rest input limit same =
+    elim (form bytes) [
+        inl one ↦
+          (one.0 , ap (λ it. get_elem? it 0) (same ∙ ap (λ it. it ++ rest) one.3) , omega only (one.1))
+      | inr long ↦
+          let first = header_start 0x80 (length bytes) (bytes ++ rest) input limit (omega only (length-append bytes rest))
+            (same ∙ ap (λ it. it ++ rest) long ∙ append_assoc (header 0x80 (length bytes)) bytes rest) in
+          (first.0 , first.1 , omega only (first.3))
+    ]
+
+pub sequence_start : (items rest input : List ℕ) → length input < 2 ^ 64 → input ≡ sequence items ++ rest →
+    (first : ℕ) × (get_elem? input 0 ≡ some first) × (0xc0 ≤ first)
+sequence_start items rest input limit same =
+    let first = header_start 0xc0 (length items) (items ++ rest) input limit (omega only (length-append items rest))
+      (same ∙ append_assoc (header 0xc0 (length items)) items rest) in
+    (first.0 , first.1 , first.2)
+
+-- ---- The items of a list, one after the other
+
+pub all_of-append : {A : Type 0} (encoding : A → List ℕ) (xs ys : List A) →
+    all_of encoding (xs ++ ys) ≡ all_of encoding xs ++ all_of encoding ys
+all_of-append _ [] _ = refl
+all_of-append encoding (x ∷ xs) ys =
+    ap (λ it. encoding x ++ it) (all_of-append encoding xs ys)
+    ∙ sym (append_assoc (encoding x) (all_of encoding xs) (all_of encoding ys))
+
+pub all_of-push : {A : Type 0} (encoding : A → List ℕ) (xs : List A) (x : A) →
+    all_of encoding (xs ++ [ x ]) ≡ all_of encoding xs ++ encoding x
+all_of-push encoding xs x =
+    all_of-append encoding xs [ x ] ∙ ap (λ it. all_of encoding xs ++ it) (append-nil (encoding x))
+
+pub each-push : {A : Type 0} (fits : A → Type 0) (xs : List A) (x : A) → Each fits xs → fits x → Each fits (xs ++ [ x ])
+each-push fits [] x _ last zero it is = subst fits (some-injective x it is) last
+each-push fits [] x _ _ (suc index) it is = absurd (none-ne-some it is)
+each-push fits (y ∷ ys) x each _ zero it is = each 0 it is
+each-push fits (y ∷ ys) x each last (suc index) it is =
+    each-push fits ys x (λ index it. each (suc index) it) last index it is
+
+-- The item after `xs`
+each-next : {A : Type 0} (fits : A → Type 0) (xs : List A) (y : A) (ys : List A) → Each fits (xs ++ y ∷ ys) → fits y
+each-next fits [] y ys each = each 0 y refl
+each-next fits (x ∷ xs) y ys each = each-next fits xs y ys (λ index it. each (suc index) it)
+
+-- ---- One more item, or none, of a list that is being read
+
+mod _ {A : Type 0} (encoding : A → List ℕ) (fits : A → Type 0) (items : List ℕ) (values : List A) (left : List ℕ)
+    (forced : Forced encoding fits items values left) where
+
+  pub forced-push : (value : A) (after : List ℕ) → 0 < length left → Only encoding fits left value after →
+      Forced encoding fits items (values ++ [ value ]) after
+  forced-push value after some_left only others each same = go found.0 found.1 found.2
+    where
+      found : (more : List A) × (others ≡ values ++ more) × (left ≡ all_of encoding more)
+      found = forced others each same
+      go : (more : List A) → others ≡ values ++ more → left ≡ all_of encoding more →
+          (more : List A) × (others ≡ (values ++ [ value ]) ++ more) × (after ≡ all_of encoding more)
+      go [] _ nothing = absurd (omega only (some_left, ap length nothing))
+      go (next ∷ more) shape rest =
+          let both = only next (all_of encoding more) (each-next fits values next more (subst (Each fits) shape each)) rest in
+          ( more
+          , shape ∙ sym (append_assoc values [ value ] more ∙ ap (λ it. values ++ it ∷ more) both.0)
+          , both.1 )
+
+  pub forced-stuck : 0 < length left → None_fits encoding fits left →
+      (others : List A) → Each fits others → ¬ (items ≡ all_of encoding others)
+  forced-stuck some_left refused others each same = go found.0 found.1 found.2
+    where
+      found : (more : List A) × (others ≡ values ++ more) × (left ≡ all_of encoding more)
+      found = forced others each same
+      go : (more : List A) → others ≡ values ++ more → left ≡ all_of encoding more → ⊥
+      go [] _ nothing = omega only (some_left, ap length nothing)
+      go (next ∷ more) shape rest =
+          refused next (all_of encoding more) (each-next fits values next more (subst (Each fits) shape each)) rest
+
+  pub forced-end : ((it : A) → fits it → 0 < length (encoding it)) → length left ≡ 0 →
+      (others : List A) → Each fits others → items ≡ all_of encoding others → values ≡ others
+  forced-end nonempty nothing others each same = go found.0 found.1 found.2
+    where
+      found : (more : List A) × (others ≡ values ++ more) × (left ≡ all_of encoding more)
+      found = forced others each same
+      go : (more : List A) → others ≡ values ++ more → left ≡ all_of encoding more → values ≡ others
+      go [] shape _ = sym (shape ∙ append-nil values)
+      go (next ∷ more) shape rest =
+          absurd (omega only (nothing, ap length rest, length-append (encoding next) (all_of encoding more),
+            nonempty next (each-next fits values next more (subst (Each fits) shape each))))
+
+-- ---- Bytes that are neither a list nor a string
+
+pub no_item-from_list : (input : List ℕ) (first : ℕ) → length input < 2 ^ 64 →
+    get_elem? input 0 ≡ some first → 0xc0 ≤ first → ((items rest : List ℕ) → input ≢ sequence items ++ rest) →
+    (is_list : Bool) (payload rest : List ℕ) → input ≢ item is_list payload ++ rest
+no_item-from_list input first limit is large refused true payload rest same = refused payload rest same
+no_item-from_list input first limit is large refused false payload rest same =
+    let start = string_start payload rest input limit same in
+    omega only (large, start.2, some-injective first start.0 (sym is ∙ start.1))
+
+pub no_item-from_string : (input : List ℕ) → length input < 2 ^ 64 →
+    ((first : ℕ) → get_elem? input 0 ≡ some first → first < 0xc0) →
+    ((bytes rest : List ℕ) → input ≢ string bytes ++ rest) →
+    (is_list : Bool) (payload rest : List ℕ) → input ≢ item is_list payload ++ rest
+no_item-from_string input limit small refused false payload rest same = refused payload rest same
+no_item-from_string input limit small refused true payload rest same =
+    let start = sequence_start payload rest input limit same in
+    omega only (start.2, small start.0 start.1)

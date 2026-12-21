@@ -1,11 +1,14 @@
+-- Copyright 2026 The evm-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
 from RattleGenerated.Prelude use ThisTarget
 mod Writing ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.core.specs.Numbers.Bits use big_endian
-use Rattle.rlp.crate.needs as needs
-from Rattle.rlp.specs use fixed, string
-from Rattle.rlp.specs.Lemmas.Numbers use digits_most, last_digits
+use Rattle.alloy_rlp.crate.needs as needs
+from Rattle.alloy_rlp.specs use fixed, string
+from Rattle.alloy_rlp.specs.Lemmas.Numbers use digits_most, last_digits
 from native.List use drop
 from std.List use List, ◌++◌
 from std.Path use ap, ap₂, sym, ◌∙◌, ◌≡◌

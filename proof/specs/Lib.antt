@@ -10,7 +10,7 @@ pub mod Lemmas
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
 from RattleOwnership.References use RefValue
 from Rattle.keccak.specs use keccak256
-from Rattle.rlp.specs use sequence, string
+from Rattle.alloy_rlp.specs use sequence, string
 from Rattle.trie.specs use Entry, compact
 from native.Bool use eqb
 from native.List use drop, get_elem?, length
@@ -165,5 +165,6 @@ abbrev pub Among : List ℕ → List (List ℕ) → Type 0
 Among _ [] = ⊥
 Among node (first ∷ rest) = (node ≡ first) ⊎ Among node rest
 
-abbrev pub Collision : (nodes : List (List ℕ)) → Type 0
-Collision nodes = (node other : List ℕ) × Among node nodes × (¬ (node ≡ other)) × (keccak256 node ≡ keccak256 other)
+abbrev pub Collision : (nodes others : List (List ℕ)) → Type 0
+Collision nodes others =
+  (node other : List ℕ) × Among node nodes × Among other others × (¬ (node ≡ other)) × (keccak256 node ≡ keccak256 other)

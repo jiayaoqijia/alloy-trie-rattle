@@ -12,8 +12,8 @@ from Rattle.proof.specs use
 from Rattle.proof.specs.Lemmas.Binding use go_same, stop_or_go, stop_same
 from Rattle.proof.specs.Lemmas.Parsing use string_same, written_unique
 from Rattle.proof.specs.Lemmas.Trees use string_hash
-from Rattle.rlp.specs use header, sequence, shortest, string
-from Rattle.rlp.specs.Lemmas.Unique use form
+from Rattle.alloy_rlp.specs use header, sequence, shortest, string
+from Rattle.alloy_rlp.specs.Lemmas.Unique use form
 from Rattle.word.specs use byte_length
 from Rattle.trie.specs use compact
 from native.Bool use eqb, ltb

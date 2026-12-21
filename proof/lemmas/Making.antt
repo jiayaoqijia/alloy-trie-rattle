@@ -5,7 +5,7 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.proof.specs use begins
-from Rattle.proof.specs.Lemmas.Binding use listed, trace
+from Rattle.proof.specs.Lemmas.Trees use listed, trace
 from Rattle.proof.specs.Lemmas.Reading use shared_part
 from Rattle.trie.specs use Entry, ended, longest, node, prefix, shared, under
 from Rattle.trie.specs.Lemmas.Nodes use prefix_fits

@@ -10,8 +10,8 @@ from Rattle.proof.specs use
     Among, Collision, Node, Shows, Small, Step, Valid, begins, ends, go, hashed, inside, same, stop, to_link, visit, written
 from Rattle.proof.specs.Lemmas.Parsing use string_same, written_unique
 from Rattle.proof.specs.Lemmas.Trees use
-    Follows, Sound, at_link, bytes_top, child_is, follows, get, links, links_valid, past_end, string_hash, top, top_valid
-from Rattle.rlp.specs use string
+    Follows, Sound, at_link, bytes_top, child_is, follows, get, links, links_valid, listed, past_end, string_hash, top, top_valid, trace
+from Rattle.alloy_rlp.specs use string
 from Rattle.trie.specs use child
 from Rattle.trie.specs.Lemmas.Tree use Tree, bare, bytes, fork, stem, stuck, tip
 from native.Bool use eqb, ltb
@@ -104,12 +104,31 @@ long_link tree next is = elim (child_is (bytes tree)) [
     | inr long ↦ hash_same next (bytes tree) (is ∙ long.1)
   ]
 
-pub among_later : (first : List ℕ) (below : List (List ℕ)) → Collision below → Collision (first ∷ below)
-among_later _ _ found = (found.0 , found.1 , inr found.2 , found.3 , found.4)
+-- A long link is to a node that the tree's own proof lists.
+long_listed : (tree : Tree) (next : List ℕ) → string (keccak256 next) ≡ child (bytes tree)
+  → listed (bytes tree) ≡ bytes tree ∷ []
+long_listed tree next is = elim (child_is (bytes tree)) [
+      inl short ↦
+        absurd (omega only (short.0, ap length (is ∙ short.1), string_hash (keccak256 next) (length-keccak256 next)))
+    | inr long ↦
+        let large : ltb (length (bytes tree)) 32 ≡ false = grind only (long.0) in
+        ap (λ it. cond it [] (bytes tree ∷ [])) large
+  ]
+
+pub among_later : {first : List ℕ} {below others : List (List ℕ)} → Collision below others → Collision (first ∷ below) others
+among_later found = (found.0 , found.1 , inr found.2 , found.3 , found.4 , found.5)
+
+among_after : (node : List ℕ) (front back : List (List ℕ)) → Among node back → Among node (front ++ back)
+among_after _ [] _ there = there
+among_after node (_ ∷ front) back there = inr (among_after node front back there)
+
+pub among_other : {nodes back : List (List ℕ)} (front : List (List ℕ)) → Collision nodes back → Collision nodes (front ++ back)
+among_other {back = back} front found =
+    (found.0 , found.1 , found.2 , among_after found.1 front back found.3 , found.4 , found.5)
 
 pub agrees : {below : List (List ℕ)} {encoded path : List ℕ} {answer : Option (List ℕ)}
   → Shows below encoded path answer → length encoded < 2 ^ 64 → Small below
-  → (tree : Tree) → Sound tree → encoded ≡ bytes tree → (answer ≡ get tree path) ⊎ Collision below
+  → (tree : Tree) → Sound tree → encoded ≡ bytes tree → (answer ≡ get tree path) ⊎ Collision below (trace tree path)
 agrees (ends {encoded = encoded} {path = path} {answer = answer} node valid is met _) small _ tree sound same_bytes =
     let node_is : node ≡ top tree = same_node tree node encoded small sound valid is same_bytes in
     let here : visit (top tree) path ≡ stop answer = ap (λ it. visit it path) (sym node_is) ∙ met in
@@ -117,7 +136,7 @@ agrees (ends {encoded = encoded} {path = path} {answer = answer} node valid is m
         inl last ↦ inl (stop_same answer (get tree path) (sym here ∙ last))
       | inr on ↦ absurd (stop_or_go answer (child (bytes on.0)) on.1 (sym here ∙ on.3))
     ]
-agrees (inside {encoded = encoded} {path = path} {answer = answer} node link rest valid is met short later)
+agrees (inside {below = below} {encoded = encoded} {path = path} {answer = answer} node link rest valid is met short later)
     small others tree sound same_bytes =
     let node_is : node ≡ top tree = same_node tree node encoded small sound valid is same_bytes in
     let here : visit (top tree) path ≡ go link rest = ap (λ it. visit it path) (sym node_is) ∙ met in
@@ -127,7 +146,9 @@ agrees (inside {encoded = encoded} {path = path} {answer = answer} node link res
           let both = go_same link (child (bytes on.0)) rest on.1 (sym here ∙ on.3) in
           elim (agrees later (omega only (short)) others on.0 on.2 (short_link on.0 link short both.0)) [
               inl good ↦ inl (good ∙ ap (get on.0) both.1 ∙ sym on.4)
-            | inr bad ↦ inr bad
+            | inr bad ↦
+                inr (subst (Collision below) (sym on.5)
+                  (among_other (listed (bytes on.0)) (subst (λ it. Collision below (trace on.0 it)) both.1 bad)))
           ]
     ]
 agrees (hashed {below = below} {encoded = encoded} {path = path} {answer = answer}
@@ -144,28 +165,21 @@ agrees (hashed {below = below} {encoded = encoded} {path = path} {answer = answe
               inl equal ↦
                 elim (agrees later sizes.0 sizes.1 on.0 on.2 equal) [
                     inl good ↦ inl (good ∙ ap (get on.0) both.1 ∙ sym on.4)
-                  | inr bad ↦ inr (subst Collision (sym below_is) (among_later next more bad))
+                  | inr bad ↦
+                      inr (subst (λ it. Collision it (trace tree path)) (sym below_is)
+                        (among_later (subst (Collision more) (sym on.5)
+                          (among_other (listed (bytes on.0)) (subst (λ it. Collision more (trace on.0 it)) both.1 bad)))))
                 ]
             | inr other ↦
-                inr (subst Collision (sym below_is) (next , bytes on.0 , inl refl , other , hashes))
+                let there : Among (bytes on.0) (trace tree path) =
+                  subst (Among (bytes on.0))
+                    (sym (on.5 ∙ ap (λ it. it ++ trace on.0 on.1) (long_listed on.0 next (sym link_is ∙ both.0)))) (inl refl) in
+                inr (subst (λ it. Collision it (trace tree path)) (sym below_is)
+                  (next , bytes on.0 , inl refl , there , other , hashes))
           ]
     ]
 
 -- ---- The proof that a tree makes
-
-abbrev pub listed : (encoded : List ℕ) → List (List ℕ)
-listed encoded = cond (ltb (length encoded) 32) [] (encoded ∷ [])
-
--- The nodes below this one on the way of `path` that have a hash
-abbrev pub trace : Tree → (path : List ℕ) → List (List ℕ)
-trace bare _ = []
-trace stuck _ = []
-trace (tip _ _) _ = []
-trace (stem part inner) path =
-  cond (begins part path) (listed (bytes inner) ++ trace inner (drop (length part) path)) []
-trace (fork _ _) [] = []
-trace (fork inner _) (nibble ∷ rest) =
-  cond (ltb nibble 16) (listed (bytes (inner nibble)) ++ trace (inner nibble) rest) []
 
 -- One step down, given what the node below shows
 step_down : (tree below : Tree) (path rest : List ℕ) → Sound tree

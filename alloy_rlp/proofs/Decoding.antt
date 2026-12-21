@@ -1,0 +1,273 @@
+-- Copyright 2026 The alloy-rlp-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Reading values of the types that need more than a number or a string, and headers
+
+from RattleGenerated.Prelude use Err, None, Ok, Some, ThisTarget
+mod Decoding ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.alloy_rlp.specs use Each, Forced, None_fits, Only, all_of, item, number, sequence, string
+from Rattle.alloy_rlp.specs.Lemmas.Items use
+    all_of-push, each-push, forced-end, forced-push, forced-stuck, no_item-from_list, no_item-from_string
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+use Rattle.alloy_rlp.crate.needs as needs
+from native.List use get_elem?, get_elem?-eq-none, length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌
+from std.Option use none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- `decode_exact`
+
+pub decode-decode_exact-returns-in_err-value-clause-missing {𝓁} :
+    needs.decode-decode_exact-returns-in_err-value-clause-missing-goal {𝓁}
+decode-decode_exact-returns-in_err-value-clause-missing generics known _ _ it fits same =
+    (known.decode-value.ensures.missing known.in_err-value.field-0 known.in_err-value.is).1 it [] fits
+      (same ∙ sym (append-nil (generics.T-Encodable.encoding it)))
+
+pub decode-decode_exact-returns-then-len-ne0-clause-missing {𝓁} :
+    needs.decode-decode_exact-returns-then-len-ne0-clause-missing-goal {𝓁}
+decode-decode_exact-returns-then-len-ne0-clause-missing generics known _ _ it fits same =
+    let both = known.decode-value.ensures.only known.in_ok-value.field-0 known.in_ok-value.is it [] fits
+      (same ∙ sym (append-nil (generics.T-Encodable.encoding it))) in
+    known.if-len-ne0.is (known.len.ensures.value ∙ ap length both.1)
+
+-- ---- `bool`
+
+bit_fits : (it : Bool) → cond it 1 0 < 256 ^ 1
+bit_fits false = omega
+bit_fits true = omega
+
+pub decode-impl-Decodable-for-bool-decode-returns {𝓁} : needs.decode-impl-Decodable-for-bool-decode-returns-goal {𝓁}
+decode-impl-Decodable-for-bool-decode-returns known = record {
+  found = λ it is.
+      elim known.match-uint.branch [
+          inl way ↦
+            let few = way.if-number-gt1.is in
+            let same = known.uint.ensures.found way.in-Some.field-0 way.in-Some.is in
+            grind only (few, same, is, way.value-is, way.buf-is, known.end-buf)
+        | inr way ↦ absurd (grind only (is, way.value-is))
+      ];
+  only = λ it is other rest _ same.
+      elim known.match-uint.branch [
+          inl way ↦
+            let few = way.if-number-gt1.is in
+            let both = known.uint.ensures.only way.in-Some.field-0 way.in-Some.is (cond other 1 0) rest (bit_fits other) same in
+            grind only (few, both, is, way.value-is, way.buf-is, known.end-buf)
+        | inr way ↦ absurd (grind only (is, way.value-is))
+      ];
+  missing = λ error is.
+      elim known.match-uint.branch [
+          inl way ↦ absurd (grind only (is, way.value-is))
+        | inr way ↦
+            ( ap (λ it. it.now) (known.end-buf ∙ way.buf-is)
+            , λ it rest _ same. known.uint.ensures.missing way.in-None.is (cond it 1 0) rest (bit_fits it) same )
+      ];
+}
+
+-- ---- `Bytes` and `String`
+
+pub decode-impl-Decodable-for-Bytes-decode-returns {𝓁} : needs.decode-impl-Decodable-for-Bytes-decode-returns-goal {𝓁}
+decode-impl-Decodable-for-Bytes-decode-returns known = record {
+  found = λ it is.
+      elim known.match-string.branch [
+          inl way ↦
+            let copied = equal_clones _ _ way.to_vec.ensures.value in
+            let whole = known.string.ensures.found way.in-Some.field-0 way.in-Some.is in
+            let given = way.ranges-bytes.bytes-items in
+            let value : it.field-0 ≡ way.in-Some.field-0.0.now = grind only (is, way.value-is, copied) in
+            ( subst (Each (λ byte. byte < 2 ^ 8)) (sym value) given
+            , grind only (value, whole, way.buf-is, known.end-buf) )
+        | inr way ↦ absurd (grind only (is, way.value-is))
+      ];
+  only = λ it is other rest _ same.
+      elim known.match-string.branch [
+          inl way ↦
+            let copied = equal_clones _ _ way.to_vec.ensures.value in
+            let both = known.string.ensures.only way.in-Some.field-0 way.in-Some.is other.field-0 rest same in
+            grind only (is, way.value-is, copied, both, way.buf-is, known.end-buf)
+        | inr way ↦ absurd (grind only (is, way.value-is))
+      ];
+  missing = λ error is.
+      elim known.match-string.branch [
+          inl way ↦ absurd (grind only (is, way.value-is))
+        | inr way ↦
+            ( ap (λ it. it.now) (known.end-buf ∙ way.buf-is)
+            , λ it rest _ same. known.string.ensures.missing way.in-None.is it.field-0 rest same )
+      ];
+}
+
+pub decode-impl-Decodable-for-String-decode-returns {𝓁} : needs.decode-impl-Decodable-for-String-decode-returns-goal {𝓁}
+decode-impl-Decodable-for-String-decode-returns known = record {
+  found = λ it is.
+      elim known.match-string.branch [
+          inl way ↦
+            elim way.match-from_utf8.branch [
+                inl text ↦
+                  let copied = equal_clones _ _ way.to_vec.ensures.value in
+                  let whole = known.string.ensures.found way.in-Some.field-0 way.in-Some.is in
+                  let checked = rw text.in-Ok.is at way.from_utf8.ensures.value in
+                  let value : it ≡ text.in-Ok.field-0 = grind only (is, way.value-is, text.value-2-is) in
+                  ( subst IsUtf8 (sym (value ∙ checked.1)) checked.0
+                  , grind only (value, checked.1, copied, whole, way.buf-is, text.buf-is, known.end-buf) )
+              | inr text ↦ absurd (grind only (is, way.value-is, text.value-2-is))
+            ]
+        | inr way ↦ absurd (grind only (is, way.value-is))
+      ];
+  only = λ it is other rest _ same.
+      elim known.match-string.branch [
+          inl way ↦
+            elim way.match-from_utf8.branch [
+                inl text ↦
+                  let copied = equal_clones _ _ way.to_vec.ensures.value in
+                  let both = known.string.ensures.only way.in-Some.field-0 way.in-Some.is other rest same in
+                  let checked = rw text.in-Ok.is at way.from_utf8.ensures.value in
+                  grind only (is, way.value-is, text.value-2-is, checked.1, copied, both, way.buf-is, text.buf-is, known.end-buf)
+              | inr text ↦ absurd (grind only (is, way.value-is, text.value-2-is))
+            ]
+        | inr way ↦ absurd (grind only (is, way.value-is))
+      ];
+  missing = λ error is.
+      elim known.match-string.branch [
+          inl way ↦
+            elim way.match-from_utf8.branch [
+                inl text ↦ absurd (grind only (is, way.value-is, text.value-2-is))
+              | inr text ↦
+                  ( ap (λ it. it.now) (known.end-buf ∙ way.buf-is ∙ text.buf-is)
+                  , λ it rest fits same.
+                      let copied = equal_clones _ _ way.to_vec.ensures.value in
+                      let both = known.string.ensures.only way.in-Some.field-0 way.in-Some.is it rest same in
+                      let checked = rw text.in-Err.is at way.from_utf8.ensures.value in
+                      checked (subst IsUtf8 (sym (copied ∙ both.0)) fits) )
+            ]
+        | inr way ↦
+            ( ap (λ it. it.now) (known.end-buf ∙ way.buf-is)
+            , λ it rest _ same. known.string.ensures.missing way.in-None.is it rest same )
+      ];
+}
+
+-- ---- `Vec<T>`
+
+empty : (xs : List ℕ) → length xs ≡ 0 → xs ≡ []
+empty [] _ = refl
+empty (_ ∷ _) none_left = absurd (omega only (none_left))
+
+pub decode-impl-Decodable-for-Vec-T-decode-loop-left-preserved {𝓁} :
+    needs.decode-impl-Decodable-for-Vec-T-decode-loop-left-preserved-goal {𝓁}
+decode-impl-Decodable-for-Vec-T-decode-loop-left-preserved generics known =
+    let encoding = generics.T-Encodable.encoding in
+    let fits = generics.T-Decodable.fits in
+    let before = known.loop-left.invariant in
+    let values = known.loop-left.values in
+    let value = known.in-Ok.field-0 in
+    let found = known.decode.ensures.found value known.in-Ok.is in
+    let pushed : known.borrow-push.new ≡ values ++ [ value ] = known.push.ensures.value in
+    let some_left : 0 < length known.loop-left.left.now = omega only (known.loop-left-test.is, known.len.ensures.value) in
+    ( before.0
+    , before.1
+      ∙ ap (λ it. all_of encoding values ++ it) found.1
+      ∙ sym (append_assoc (all_of encoding values) (encoding value) known.borrow-decode.new.now)
+      ∙ ap (λ it. it ++ known.borrow-decode.new.now) (sym (ap (all_of encoding) pushed ∙ all_of-push encoding values value))
+    , subst (Each fits) (sym pushed) (each-push fits values value before.2 found.0)
+    , subst (λ it. Forced encoding fits known.in-Some.field-0.0.now it known.borrow-decode.new.now) (sym pushed)
+        (forced-push encoding fits known.in-Some.field-0.0.now values known.loop-left.left.now before.3 value
+          known.borrow-decode.new.now some_left (known.decode.ensures.only value known.in-Ok.is)) )
+
+pub decode-impl-Decodable-for-Vec-T-decode-returns-in-Err {𝓁} :
+    needs.decode-impl-Decodable-for-Vec-T-decode-returns-in-Err-goal {𝓁}
+decode-impl-Decodable-for-Vec-T-decode-returns-in-Err generics known = record {
+  found = λ it is. absurd (grind only (is));
+  only = λ it is. absurd (grind only (is));
+  missing = λ error is.
+      ( ap (λ it. it.now) known.end-buf
+      , λ others rest each same.
+          let encoding = generics.T-Encodable.encoding in
+          let some_left : 0 < length known.loop-left.left.now =
+            omega only (known.loop-left-test.is, known.len.ensures.value) in
+          let items = known.list.ensures.only known.in-Some.field-0 known.in-Some.is (all_of encoding others) rest same in
+          forced-stuck encoding generics.T-Decodable.fits known.in-Some.field-0.0.now known.loop-left.values
+            known.loop-left.left.now known.loop-left.invariant.3 some_left
+            (known.decode.ensures.missing known.in-Err.field-0 known.in-Err.is).1 others each items.0 );
+}
+
+pub decode-impl-Decodable-for-Vec-T-decode-returns {𝓁} : needs.decode-impl-Decodable-for-Vec-T-decode-returns-goal {𝓁}
+decode-impl-Decodable-for-Vec-T-decode-returns generics known = record {
+  found = λ it is.
+      elim known.match-list.branch [
+          inl way ↦
+            let encoding = generics.T-Encodable.encoding in
+            let inside = way.loop-left.invariant in
+            let value : it ≡ way.loop-left.values = grind only (is, way.value-is) in
+            let nothing : way.loop-left.left.now ≡ [] = empty way.loop-left.left.now
+              (sym way.len.ensures.value ∙ way.loop-left-test.is) in
+            let items : way.in-Some.field-0.0.now ≡ all_of encoding it =
+              inside.1 ∙ ap (λ left. all_of encoding way.loop-left.values ++ left) nothing
+              ∙ append-nil (all_of encoding way.loop-left.values) ∙ ap (all_of encoding) (sym value) in
+            ( subst (Each generics.T-Decodable.fits) (sym value) inside.2
+            , known.list.ensures.found way.in-Some.field-0 way.in-Some.is
+              ∙ ap (λ it. sequence it ++ way.in-Some.field-0.1.now) items
+              ∙ ap (λ after. sequence (all_of encoding it) ++ after) (sym (ap (λ it. it.now) (known.end-buf ∙ way.buf-is))) )
+        | inr way ↦ absurd (grind only (is, way.value-is))
+      ];
+  only = λ it is others rest each same.
+      elim known.match-list.branch [
+          inl way ↦
+            let encoding = generics.T-Encodable.encoding in
+            let value : it ≡ way.loop-left.values = grind only (is, way.value-is) in
+            let items = known.list.ensures.only way.in-Some.field-0 way.in-Some.is (all_of encoding others) rest same in
+            ( value
+              ∙ forced-end encoding generics.T-Decodable.fits way.in-Some.field-0.0.now way.loop-left.values
+                  way.loop-left.left.now way.loop-left.invariant.3 generics.T-Decodable.some
+                  (sym way.len.ensures.value ∙ way.loop-left-test.is) others each items.0
+            , ap (λ it. it.now) (known.end-buf ∙ way.buf-is) ∙ items.1 )
+        | inr way ↦ absurd (grind only (is, way.value-is))
+      ];
+  missing = λ error is.
+      elim known.match-list.branch [
+          inl way ↦ absurd (grind only (is, way.value-is))
+        | inr way ↦
+            ( ap (λ it. it.now) (known.end-buf ∙ way.buf-is)
+            , λ others rest _ same.
+                known.list.ensures.missing way.in-None.is (all_of generics.T-Encodable.encoding others) rest same )
+      ];
+}
+
+-- ---- `Header`
+
+pub header-impl-Header-decode-returns-clause-missing {𝓁} : needs.header-impl-Header-decode-returns-clause-missing-goal {𝓁}
+header-impl-Header-decode-returns-clause-missing known error is =
+    let input = known.args.buf.old.now in
+    let limit : length input < 2 ^ 64 = omega (known.ranges.buf-length, known.wide_words) in
+    elim known.match-read.branch [
+        inl way ↦ absurd (grind only (is, way.value-is))
+      | inr way ↦
+          ( ap (λ it. it.now) (known.end-buf ∙ way.buf-is)
+          , elim known.if-is_list.branch [
+                inl reads ↦
+                  elim known.after-if-len-gt0.branch [
+                      inl large ↦
+                        no_item-from_list input large.element-input.value limit large.element-input.is large.if-input-ge192.is
+                          (reads.list-read.ensures.missing (sym reads.read-is ∙ way.in-None.is))
+                    | inr small ↦ absurd (grind only (reads.if-is_list.is, small.is_list-is))
+                  ]
+              | inr reads ↦
+                  elim known.after-if-len-gt0.branch [
+                      inl large ↦ absurd (grind only (reads.if-is_list.is, large.is_list-is))
+                    | inr small ↦
+                        no_item-from_string input limit
+                          (λ first starts.
+                            elim small.not-then-len-gt0.branch [
+                                inl nothing ↦
+                                  absurd (none-ne-some first (sym (get_elem?-eq-none input {n = 0}
+                                    (omega only (nothing.if-len-gt0.is, known.len.ensures.value))) ∙ starts))
+                              | inr begins ↦
+                                  omega only (begins.if-input-ge192.is,
+                                    some-injective begins.element-input.value first (sym begins.element-input.is ∙ starts))
+                            ])
+                          (reads.string-read.ensures.missing (sym reads.read-is ∙ way.in-None.is))
+                  ]
+            ] )
+    ]

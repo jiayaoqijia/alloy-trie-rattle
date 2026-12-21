@@ -1,0 +1,11 @@
+-- Copyright 2026 The alloy-rlp-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- `Strings` says how RLP writes a string, a number and a list. `Items` says what it means to read and write a value of
+-- a type. Contracts mention nothing else. A reviewer can skip `Lemmas`.
+
+pub mod Strings
+pub from Strings use *
+pub mod Items
+pub from Items use *
+pub mod Lemmas

@@ -1,0 +1,100 @@
+-- Copyright 2026 The alloy-rlp-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The fast way to write a number, and how many bytes things take
+
+from RattleGenerated.Prelude use ThisTarget
+mod Encoding ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.core.specs.Numbers.Bits use big_endian
+from Rattle.alloy_rlp.specs use as_usize, number, shortest
+from Rattle.alloy_rlp.specs.Lemmas.Numbers use length-shortest
+from Rattle.alloy_rlp.specs.Lemmas.Sizes use
+    bytes_of_zeros, length-long_header, number_large, number_small, shortest_end
+from Rattle.word.specs use byte_length
+use Rattle.alloy_rlp.crate.needs as needs
+from native.List use drop, elements, length, lengths
+from std.List use [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, sym, ◌∙◌, ◌≡◌
+
+pub encode-length_of_length-overflow_sub-result {𝓁} : needs.encode-length_of_length-overflow_sub-result-goal {𝓁}
+encode-length_of_length-overflow_sub-result known =
+    omega (known.leading_zeros.ensures.value.above_one (omega only (known.if-payload_length-lt56.is)))
+
+pub encode-length_of_length-returns {𝓁} : needs.encode-length_of_length-returns-goal {𝓁}
+encode-length_of_length-returns known =
+    elim known.if-payload_length-lt56.branch [
+        inl way ↦ grind only (way.value-is, way.if-payload_length-lt56.is)
+      | inr way ↦
+          let large = way.if-payload_length-lt56.is in
+          let count = bytes_of_zeros 8 known.args.payload_length way.leading_zeros.result (omega only (large))
+            (omega (way.leading_zeros.ensures.value.above_one (omega only (large)))) in
+          omega only (way.value-is, count.0, count.1,
+            length-long_header 0x80 known.args.payload_length large (omega (known.ranges.payload_length, known.wide_words)))
+    ]
+
+pub encode-length_of_length-returns-clause-list {𝓁} : needs.encode-length_of_length-returns-clause-list-goal {𝓁}
+encode-length_of_length-returns-clause-list known =
+    elim known.if-payload_length-lt56.branch [
+        inl way ↦ grind only (way.value-is, way.if-payload_length-lt56.is)
+      | inr way ↦
+          let large = way.if-payload_length-lt56.is in
+          let count = bytes_of_zeros 8 known.args.payload_length way.leading_zeros.result (omega only (large))
+            (omega (way.leading_zeros.ensures.value.above_one (omega only (large)))) in
+          omega only (way.value-is, count.0, count.1,
+            length-long_header 0xc0 known.args.payload_length large (omega (known.ranges.payload_length, known.wide_words)))
+    ]
+
+pub encode-uint_length-returns {𝓁} : needs.encode-uint_length-returns-goal {𝓁}
+encode-uint_length-returns known =
+    let n = known.args.number in
+    elim known.if-number-lt128.branch [
+        inl way ↦
+          let cases : (n ≡ 0) ⊎ (0 < n) = omega in
+          elim cases [
+              inl none_at_all ↦ way.value-is ∙ sym (ap (λ it. as_usize (length (number it))) none_at_all)
+            | inr positive ↦
+                way.value-is ∙ sym (ap (λ it. as_usize (length it)) (number_small n positive way.if-number-lt128.is))
+          ]
+      | inr way ↦
+          let large = way.if-number-lt128.is in
+          let count = bytes_of_zeros 16 n way.leading_zeros.result (omega only (large))
+            (omega only (way.leading_zeros.ensures.value.above_one (omega only (large)))) in
+          let fits : n < 2 ^ 256 = omega only (known.ranges.number) in
+          omega only (way.value-is, count.0, count.1, ap length (number_large n large fits), length-shortest n fits)
+    ]
+
+pub writing-put_uint-returns {𝓁} : needs.writing-put_uint-returns-goal {𝓁}
+writing-put_uint-returns known =
+    let n = known.args.number in
+    elim known.if-number-eq0.branch [
+        inl way ↦ way.push.ensures.value ∙ sym (ap (λ it. known.args.out.old ++ number it) way.if-number-eq0.is)
+      | inr way ↦
+          elim way.if-number-lt128.branch [
+              inl small ↦
+                small.push-then-number-lt128.ensures.value
+                ∙ sym (ap (λ it. known.args.out.old ++ it)
+                    (number_small n (omega only (way.if-number-eq0.is)) small.if-number-lt128.is))
+            | inr large ↦
+                let much = large.if-number-lt128.is in
+                let count = bytes_of_zeros 16 n large.leading_zeros.result (omega only (much))
+                  (omega only (large.leading_zeros.ensures.value.above_one (omega only (much)))) in
+                let zeros : large.zeros.result ≡ 16 - byte_length n = omega only (large.zeros.is, count.0, count.1) in
+                let digits : large.index.result.now ≡ shortest n =
+                  grind (large.index.ensures.value)
+                  ∙ ap₂ drop zeros large.to_be_bytes.ensures.value
+                  ∙ shortest_end 16 n (omega only (count.1)) (omega only) in
+                let appended = large.extend_from_slice.ensures.value in
+                let clones : appended.0 ≡ shortest n = equal_clones _ _ appended.1 ∙ digits in
+                let first : 128 + (16 - large.zeros.result) ≡ 0x80 + byte_length n = omega only (zeros, count.1) in
+                appended.2
+                ∙ ap₂ (λ front back. front ++ back) (large.push-else-number-lt128.ensures.value
+                    ∙ ap (λ it. known.args.out.old ++ [ it ]) first) clones
+                ∙ append_assoc known.args.out.old [ 0x80 + byte_length n ] (shortest n)
+                ∙ ap (λ it. known.args.out.old ++ it) (sym (number_large n much (omega only (known.ranges.number))))
+          ]
+    ]

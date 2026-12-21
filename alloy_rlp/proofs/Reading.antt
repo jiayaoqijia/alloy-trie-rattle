@@ -1,18 +1,22 @@
+-- Copyright 2026 The evm-rattle Authors
+-- Copyright 2026 The alloy-rlp-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
 from RattleGenerated.Prelude use ThisTarget
 mod Reading ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
-use Rattle.rlp.crate.needs as needs
-from Rattle.rlp.specs use fixed, header, number, sequence, shortest, string
-from Rattle.rlp.specs.Lemmas.Headers use LongView, long_header, view
-from Rattle.rlp.specs.Lemmas.Numbers use
+use Rattle.alloy_rlp.crate.needs as needs
+from Rattle.alloy_rlp.specs use fixed, header, number, sequence, shortest, string
+from Rattle.alloy_rlp.specs.Lemmas.Headers use LongView, long_header, view
+from Rattle.alloy_rlp.specs.Lemmas.Numbers use
     length-big_endian, no_zero_first, shortest_fits, shortest_of_digits, written_back, zeros_front
-from Rattle.rlp.specs.Lemmas.Unique use fixed_only, number_only, sequence_only, string_only
-from Rattle.word.specs.Lemmas.Bytes use AreBytes, bytes-drop, bytes-front, number_below
+from Rattle.alloy_rlp.specs.Lemmas.Unique use fixed_only, form, number_only, sequence_only, string_only
+from Rattle.word.specs.Lemmas.Bytes use AreBytes, bits_of_bytes, bytes-drop, bytes-front, number_below, number_front
 from native.List use
-    drop, drop-drop, get_elem?, get_elem?-eq-none, length, length-append, length-drop, length-take, replicate,
-    take, take-append-drop, take-replicate, take_left, take_of_length-le
+    drop, drop-drop, drop-take, drop_left, get_elem?, get_elem?-eq-none, length, length-append, length-drop, length-take, replicate,
+    take, take-append-drop, take-replicate, take-take, take_left, take_of_length-le
 from native.Nat use pow-le-pow_right
 from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
@@ -318,6 +322,141 @@ reading-number-returns-clause-only known it is n rest small same =
     let found = reading-number-returns-clause-found known it is in
     let most : 256 ^ known.args.most ≤ 2 ^ 256 =
       omega only (pow-le-pow_right {n = 256} (omega only) {i = known.args.most} {j = 32} known.requires) in
+    number_only it.0 n it.1.now rest known.args.input.now (omega (known.ranges.input-length, known.wide_words))
+      (omega only (found.1, most)) (omega only (small, most)) found.0 same
+
+-- ---- The same for numbers of no more than 16 bytes
+
+-- A number with less than 16 digits has room for another in a `u128`.
+wide_room : (xs : List ℕ) (byte : ℕ) → AreBytes xs → length xs < 16 → byte < 256 → of_big_endian xs * 256 + byte < 2 ^ 128
+wide_room xs byte each few small =
+    omega only (number_below xs each, small, pow-le-pow_right {n = 256} (omega only) {i = length xs} {j = 15} (omega only (few)))
+
+pub reading-of_few_digits-overflow_add-number {𝓁} : needs.reading-of_few_digits-overflow_add-number-goal {𝓁}
+reading-of_few_digits-overflow_add-number known =
+    let before = take known.loop-i.i known.args.digits.now in
+    let few : length before < 16 =
+      omega only (length-take known.loop-i.i known.args.digits.now, known.loop-i-test.is, known.len.ensures.value, known.requires) in
+    omega only (wide_room before known.element-digits.value (bytes-take known.loop-i.i known.args.digits.now known.ranges.digits-items)
+        few known.ranges-digits.value, known.loop-i.invariant.0)
+
+pub reading-of_few_digits-overflow_mul-number {𝓁} : needs.reading-of_few_digits-overflow_mul-number-goal {𝓁}
+reading-of_few_digits-overflow_mul-number known =
+    let before = take known.loop-i.i known.args.digits.now in
+    let few : length before < 16 =
+      omega only (length-take known.loop-i.i known.args.digits.now, known.loop-i-test.is, known.len.ensures.value, known.requires) in
+    omega only (wide_room before 0 (bytes-take known.loop-i.i known.args.digits.now known.ranges.digits-items) few (omega only),
+      known.loop-i.invariant.0)
+
+pub reading-of_few_digits-returns {𝓁} : needs.reading-of_few_digits-returns-goal {𝓁}
+reading-of_few_digits-returns known =
+    known.loop-i.invariant.0
+    ∙ ap of_big_endian (take_of_length-le known.args.digits.now {i = known.loop-i.i}
+        (omega only (known.loop-i-test.is, known.len.ensures.value)))
+
+-- The first `size` of eight digits are what is left when the others are shifted out.
+first_digits : (word size : ℕ) (rest : List ℕ) → AreBytes rest → 8 ≤ length rest → size ≤ 8 →
+    word ≡ of_big_endian (take 8 rest) → word / 2 ^ (64 - 8 * size) ≡ of_big_endian (take size rest)
+first_digits word size rest each enough few is =
+    let chunk = take 8 rest in
+    let back = drop size chunk in
+    let front : take size chunk ≡ take size rest =
+      take-take size 8 rest ∙ ap (λ it. take it rest) (omega only (few)) in
+    let bytes : AreBytes back = bytes-drop size chunk (bytes-take 8 rest each) in
+    let count : length back ≡ 8 - size =
+      omega only (length-drop size chunk, length-take 8 rest, enough) in
+    let power : 2 ^ (64 - 8 * size) ≡ 256 ^ length back =
+      ap (λ it. 2 ^ it) {x = 64 - 8 * size} {y = 8 * (8 - size)} (omega only (few))
+      ∙ bits_of_bytes (8 - size) ∙ ap (λ it. 256 ^ it) (sym count) in
+    ap₂ (λ a b. a / b) (is ∙ ap of_big_endian (sym (take-append-drop size chunk))) power
+    ∙ number_front (take size chunk) back bytes
+    ∙ ap of_big_endian front
+
+pub reading-digits_at-returns-then-len-ge8 {𝓁} : needs.reading-digits_at-returns-then-len-ge8-goal {𝓁}
+reading-digits_at-returns-then-len-ge8 known =
+    let rest = drop known.args.at known.args.input.now in
+    first_digits known.from_be_bytes-word.result known.args.size rest
+      (bytes-drop known.args.at known.args.input.now known.ranges.input-items)
+      (omega only (known.if-len-ge8.is, known.len.ensures.value, length-drop known.args.at known.args.input.now))
+      known.if-size-le8.is
+      (known.from_be_bytes-word.ensures.value.0 ∙ ap of_big_endian known.copy_chunk_at.ensures.value)
+
+pub reading-digits_at-returns {𝓁} : needs.reading-digits_at-returns-goal {𝓁}
+reading-digits_at-returns known =
+    let count : known.args.at + known.args.size - known.args.at ≡ known.args.size = omega only in
+    let same : known.index.result.now ≡ take known.args.size (drop known.args.at known.args.input.now) =
+      known.index.ensures.value
+      ∙ drop-take known.args.at (known.args.at + known.args.size) known.args.input.now
+      ∙ ap (λ it. take it (drop known.args.at known.args.input.now)) count in
+    known.of_few_digits.ensures.value ∙ ap of_big_endian same
+
+-- Where a string's own bytes are in the input
+content : (bytes rest input : List ℕ) → input ≡ string bytes ++ rest →
+    take (length bytes) (drop (length input - length rest - length bytes) input) ≡ bytes
+content bytes rest input same =
+    elim (form bytes) [
+        inl one ↦ after [] (one.3 ∙ sym one.2)
+      | inr long ↦ after (header 0x80 (length bytes)) long
+    ]
+  where
+    after : (front : List ℕ) → string bytes ≡ front ++ bytes →
+        take (length bytes) (drop (length input - length rest - length bytes) input) ≡ bytes
+    after front shape =
+        let whole : input ≡ front ++ (bytes ++ rest) = same ∙ ap (λ it. it ++ rest) shape ∙ append_assoc front bytes rest in
+        let start : length input - length rest - length bytes ≡ length front =
+          omega only (ap length whole, length-append front (bytes ++ rest), length-append bytes rest) in
+        ap₂ (λ at it. take (length bytes) (drop at it)) start whole
+        ∙ ap (take (length bytes)) (drop_left front (bytes ++ rest))
+        ∙ take_left bytes rest
+
+pub reading-uint-returns-then-digits-eq0-clause-missing {𝓁} :
+    needs.reading-uint-returns-then-digits-eq0-clause-missing-goal {𝓁}
+reading-uint-returns-then-digits-eq0-clause-missing known _ n rest small same =
+    let few : length (shortest n) ≤ known.args.most = shortest_fits known.args.most n (omega only (known.requires)) small in
+    let equal : known.in_ok-digits.field-0.0.now ≡ shortest n =
+      (known.string-digits.ensures.only known.in_ok-digits.field-0 known.in_ok-digits.is (shortest n) rest same).0 in
+    elim known.after-if-len-most-2.branch [
+        inl way ↦ absurd (omega only (way.if-len-most.is, known.len.ensures.value, ap length equal, few))
+      | inr way ↦
+          let zero_first : get_elem? (shortest n) 0 ≡ some 0 =
+            sym (ap (λ it. get_elem? it 0) equal) ∙ way.element-digits.is ∙ ap some way.if-digits-eq0.is in
+          absurd (no_zero_first n (omega only (small, known.requires,
+            pow-le-pow_right {n = 256} (omega only) {i = known.args.most} {j = 32} (omega only (known.requires)))) zero_first)
+    ]
+
+pub reading-uint-returns-clause-found {𝓁} : needs.reading-uint-returns-clause-found-goal {𝓁}
+reading-uint-returns-clause-found known it is =
+    let digits = known.in_ok-digits.field-0.0.now in
+    let rest = known.in_ok-digits.field-0.1 in
+    let each : AreBytes digits = known.ranges-value-field-0.value-field-0-items in
+    let few : length digits ≤ known.args.most = omega only (known.if-len-most.is, known.len.ensures.value) in
+    let found = known.string-digits.ensures.found known.in_ok-digits.field-0 known.in_ok-digits.is in
+    let value : known.digits_at.result ≡ of_big_endian digits =
+      known.digits_at.ensures.value
+      ∙ ap of_big_endian (grind only (content digits rest.now known.args.input.now found, known.len-2.ensures.value,
+          known.len-3.ensures.value, known.len-4.ensures.value, known.len-5.ensures.value)) in
+    let nonzero : ¬ (get_elem? digits 0 ≡ some 0) = λ zero_first.
+      elim known.not-then-len-gt0.branch [
+          inl way ↦
+            none-ne-some 0 (sym (get_elem?-eq-none digits {n = 0}
+              (omega only (way.if-len-gt0.is, known.len-else-len-most.ensures.value))) ∙ zero_first)
+        | inr way ↦ way.if-digits-eq0.is (same_item way.element-digits.value 0 way.element-digits.is zero_first)
+      ] in
+    let same : known.args.input.now ≡ number known.digits_at.result ++ rest.now =
+      known.string-digits.ensures.found known.in_ok-digits.field-0 known.in_ok-digits.is
+      ∙ ap (λ it. string it ++ rest.now)
+          (sym (shortest_of_digits digits each (omega only (few, known.requires)) nonzero) ∙ ap shortest (sym value)) in
+    let below : known.digits_at.result < 256 ^ known.args.most =
+      omega only (value, number_below digits each,
+        pow-le-pow_right {n = 256} (omega only) {i = length digits} {j = known.args.most} few) in
+    subst (λ it. (known.args.input.now ≡ number it.0 ++ it.1.now) × (it.0 < 256 ^ known.args.most))
+      (some-injective (known.digits_at.result , rest) it is) (same , below)
+
+pub reading-uint-returns-clause-only {𝓁} : needs.reading-uint-returns-clause-only-goal {𝓁}
+reading-uint-returns-clause-only known it is n rest small same =
+    let found = reading-uint-returns-clause-found known it is in
+    let most : 256 ^ known.args.most ≤ 2 ^ 256 =
+      omega only (pow-le-pow_right {n = 256} (omega only) {i = known.args.most} {j = 32} (omega only (known.requires))) in
     number_only it.0 n it.1.now rest known.args.input.now (omega (known.ranges.input-length, known.wide_words))
       (omega only (found.1, most)) (omega only (small, most)) found.0 same
 

@@ -1,0 +1,63 @@
+-- Copyright 2026 The evm-rattle Authors
+-- Copyright 2026 The alloy-rlp-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌+◌, ◌-◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.alloy_rlp.crate.given use
+    decode-impl-Decodable-for-Vec-T-decode-given, encode-encode_list-given, encode-payload_length-given,
+    error-of_header-given, reading-header-given, reading-of_few_digits-given
+from Rattle.alloy_rlp.specs use Each, Forced, all_of, as_usize, header
+from native.List use drop, length, take
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+-- The number that the first digits spell
+abbrev pub reading-header {𝓁} : reading-header-given {𝓁, _}
+reading-header = record {
+  loop-i = λ now. (now.size ≡ of_big_endian (take now.i (drop 1 now.input.now))) × (now.i ≤ now.digits);
+  loop-i-measure = λ now. now.digits - now.i;
+}
+
+abbrev pub reading-of_few_digits {𝓁} : reading-of_few_digits-given {𝓁, _}
+reading-of_few_digits = record {
+  loop-i = λ now. (now.number ≡ of_big_endian (take now.i now.digits.now)) × (now.i ≤ length now.digits.now);
+  loop-i-measure = λ now. length now.digits - now.i;
+}
+
+abbrev pub error-of_header {𝓁} : error-of_header-given {𝓁, _}
+error-of_header = record {
+  loop-i = λ now. now.i ≤ now.digits;
+  loop-i-measure = λ now. now.digits - now.i;
+}
+
+-- What the items take that are left, added to the size so far
+abbrev pub encode-payload_length {𝓁} : (g : _) → encode-payload_length-given {𝓁, _} g
+encode-payload_length g = record {
+  loop-value = λ now.
+      as_usize (now.size + length (all_of g.T-Encodable.encoding now.value-iterator))
+      ≡ as_usize (length (all_of g.T-Encodable.encoding now.values.now));
+}
+
+-- The header is right only if the size fits. If it doesn't, no `Vec` can hold the list, and the loop never ends well.
+abbrev pub encode-encode_list {𝓁} : (g : _) → encode-encode_list-given {𝓁, _} g
+encode-encode_list g = record {
+  loop-value = λ now.
+      let items = all_of g.T-Encodable.encoding now.values.now in
+      now.out.old ++ all_of g.T-Encodable.encoding now.value-iterator
+      ≡ now.args.out.old ++ header 0xc0 (as_usize (length items)) ++ items;
+}
+
+abbrev pub decode-impl-Decodable-for-Vec-T-decode {𝓁} :
+    (g : _) → decode-impl-Decodable-for-Vec-T-decode-given {𝓁, _} g
+decode-impl-Decodable-for-Vec-T-decode g = record {
+  loop-left = λ now.
+      (now.buf.old.now ≡ now.args.buf.old.now)
+      × (now.items.now ≡ all_of g.T-Encodable.encoding now.values ++ now.left.now)
+      × Each g.T-Decodable.fits now.values
+      × Forced g.T-Encodable.encoding g.T-Decodable.fits now.items.now now.values now.left.now;
+  loop-left-measure = λ now. length now.left;
+}

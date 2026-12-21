@@ -18,7 +18,7 @@ from Rattle.proof.specs.Lemmas.Reading use
     Second, Shape, after_path, begins_shared, empty_bytes, even_bytes, is_list, joined_one, link_string, no_more, odd_bytes,
     same_shared,
     sequence_inside, shared_most, short_shape, split_front, wide_left
-from Rattle.rlp.specs use sequence, string
+from Rattle.alloy_rlp.specs use sequence, string
 from Rattle.trie.specs use compact, nibbles, shared
 from Rattle.word.specs.Lemmas.Bytes use AreBytes, bytes-drop
 from native.Bool use eqb

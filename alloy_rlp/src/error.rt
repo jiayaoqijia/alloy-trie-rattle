@@ -1,0 +1,133 @@
+// Copyright 2026 The alloy-rlp-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Why an input is refused. That it is refused is proved. Which of these errors it gets is only tested.
+
+use std::fmt;
+
+/// What reading gives.
+pub type Result<T> = core::result::Result<T, Error>;
+
+/// Why an input isn't the encoding of a value, with the names of `alloy-rlp`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Error {
+    /// The number is too large for its type.
+    Overflow,
+    /// A number or a length has a zero in front.
+    LeadingZero,
+    /// The input ends too early.
+    InputTooShort,
+    /// A byte below 0x80 has a header, which it mustn't have.
+    NonCanonicalSingleByte,
+    /// A length below 56 has the long form.
+    NonCanonicalSize,
+    /// The string has another length than the type, or bytes follow the value.
+    UnexpectedLength,
+    /// There is a string where a list has to be.
+    UnexpectedString,
+    /// There is a list where a string has to be.
+    UnexpectedList,
+    /// The list has another number of items. This library doesn't give it, but code that uses it may.
+    ListLengthMismatch {
+        expected: usize,
+        got: usize,
+    },
+    /// Anything else.
+    Custom(&'static str),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Overflow => f.write_str("overflow"),
+            Error::LeadingZero => f.write_str("leading zero"),
+            Error::InputTooShort => f.write_str("input too short"),
+            Error::NonCanonicalSingleByte => f.write_str("non-canonical single byte"),
+            Error::NonCanonicalSize => f.write_str("non-canonical size"),
+            Error::UnexpectedLength => f.write_str("unexpected length"),
+            Error::UnexpectedString => f.write_str("unexpected string"),
+            Error::UnexpectedList => f.write_str("unexpected list"),
+            Error::ListLengthMismatch { got, expected } => {
+                write!(f, "unexpected list length (got {}, expected {})", got, expected)
+            }
+            Error::Custom(text) => f.write_str(text),
+        }
+    }
+}
+
+/// What is wrong with the header that comes first, if it is that
+fn of_header(input: &[u8]) -> Option<Error> {
+    if input.len() == 0 {
+        return Some(Error::InputTooShort);
+    }
+    let first = input[0];
+    let others = input.len() - 1;
+    if first < 0x80 {
+        return None;
+    }
+    let kind = (first % 0x40) as usize;
+    if kind < 0x38 {
+        if first == 0x81 {
+            if others == 0 {
+                return Some(Error::InputTooShort);
+            }
+            if input[1] < 0x80 {
+                return Some(Error::NonCanonicalSingleByte);
+            }
+        }
+        return if others < kind { Some(Error::InputTooShort) } else { None };
+    }
+    let digits = kind - 0x37;
+    if others < digits {
+        return Some(Error::InputTooShort);
+    }
+    if input[1] == 0 {
+        return Some(Error::LeadingZero);
+    }
+    if digits == 1 && input[1] < 56 {
+        return Some(Error::NonCanonicalSize);
+    }
+    let mut size: u64 = 0;
+    let mut i = 0;
+    while i < digits {
+        size = size.wrapping_mul(256) | input[1 + i] as u64;
+        i += 1;
+    }
+    if size > (others - digits) as u64 { Some(Error::InputTooShort) } else { None }
+}
+
+/// Why `reading::string` or `reading::list` refuses this input
+#[cold]
+pub(crate) fn of_item(input: &[u8], is_list: bool) -> Error {
+    match of_header(input) {
+        Some(error) => error,
+        None => if is_list { Error::UnexpectedString } else { Error::UnexpectedList },
+    }
+}
+
+/// Why this input isn't a number of at most `most` bytes
+#[cold]
+pub(crate) fn of_number(input: &[u8], most: usize) -> Error {
+    match crate::reading::string(input) {
+        Some((digits, _)) => if digits.len() > most { Error::Overflow } else { Error::LeadingZero },
+        None => of_item(input, false),
+    }
+}
+
+/// As `of_number`, for a `U256`. The crate `ruint` looks at the zero before the length.
+#[cold]
+pub(crate) fn of_word(input: &[u8]) -> Error {
+    match crate::reading::string(input) {
+        Some((digits, _)) => if digits.len() > 0 && digits[0] == 0 { Error::LeadingZero } else { Error::Overflow },
+        None => of_item(input, false),
+    }
+}
+
+/// Why this input isn't a string of the length that was asked for
+#[cold]
+pub(crate) fn of_fixed(input: &[u8]) -> Error {
+    match crate::reading::string(input) {
+        Some(_) => Error::UnexpectedLength,
+        None => of_item(input, false),
+    }
+}

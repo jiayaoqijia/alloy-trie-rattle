@@ -3,9 +3,10 @@
 
 //! One node of a proof: reads it, and follows a key through it.
 
+use alloy_rlp::reading;
 use std::marker::Model;
 
-ghost { from Rattle.rlp.specs use sequence, string };
+ghost { from Rattle.alloy_rlp.specs use sequence, string };
 ghost { from Rattle.trie.specs use compact };
 ghost { from native.List use drop, get_elem?, length };
 
@@ -57,13 +58,13 @@ fn link(input: &[u8]) -> Option<(&[u8], &[u8])>
     ensures found { (it : _) → result ≡ Some it → (input.now ≡ it.0.now ++ it.1.now) × specs.Link it.0.now }
     ensures missing { result ≡ None → (link rest : List ℕ) → specs.Link link → input.now ≢ link ++ rest }
 {
-    if let Some((bytes, rest)) = rlp::string(input) {
+    if let Some((bytes, rest)) = reading::string(input) {
         if bytes.len() == 0 || bytes.len() == 32 {
             return Some(input.split_at(input.len() - rest.len()));
         }
         return None;
     }
-    let (_, rest) = rlp::list(input)?;
+    let (_, rest) = reading::list(input)?;
     let size = input.len() - rest.len();
     if size >= 32 {
         return None;
@@ -83,11 +84,11 @@ fn short<'a, 'b>(items: &'a [u8], path: &'b [u8]) -> Option<Step<'a, 'b>>
         sequence items.now ≢ specs.written node
     }
 {
-    let (compacted, second) = rlp::string(items)?;
+    let (compacted, second) = reading::string(items)?;
     let (part, is_leaf) = opened(compacted)?;
     let common = trie::shared(&part, path, 0);
     if is_leaf {
-        let (value, after) = rlp::string(second)?;
+        let (value, after) = reading::string(second)?;
         if after.len() != 0 {
             return None;
         }
@@ -131,7 +132,7 @@ fn wide<'a, 'b>(items: &'a [u8], path: &'b [u8]) -> Option<Step<'a, 'b>>
         rest = after;
         i += 1;
     }
-    let (value, after) = rlp::string(rest)?;
+    let (value, after) = reading::string(rest)?;
     if after.len() != 0 {
         return None;
     }
@@ -155,7 +156,7 @@ pub fn step<'a, 'b>(encoded: &'a [u8], path: &'b [u8]) -> Option<Step<'a, 'b>>
     if encoded.len() == 1 && encoded[0] == 0x80 {
         return Some(Step::Stop(None));
     }
-    let (items, after) = rlp::list(encoded)?;
+    let (items, after) = reading::list(encoded)?;
     if after.len() != 0 {
         return None;
     }

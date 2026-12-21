@@ -5,7 +5,7 @@ rattle_library(
     visibility = ["//visibility:public"],
     deps = [
         "//keccak",
-        "//rlp",
+        "//alloy_rlp",
         "//trie",
         "//word",
         "@rattle//library/std",

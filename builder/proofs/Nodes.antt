@@ -14,7 +14,7 @@ from Rattle.builder.specs.Lemmas.Adding use hang_at, hang_fits, nested_at
 from Rattle.builder.specs.Lemmas.Frames use closed, hang, leaf_node, nibbles_get, node_of, stem_node
 from Rattle.builder.specs.Lemmas.Prefixes use blanks
 from Rattle.core.specs.Lemmas.Auto use with_elements
-from Rattle.rlp.specs use sequence, string
+from Rattle.alloy_rlp.specs use sequence, string
 from Rattle.trie.specs use child, compact
 from native.Bool use ltb
 from native.List use drop, drop-take, elements, get_elem?, get_elem?-eq-get_or, get_or, length, lengths, take

@@ -1,0 +1,96 @@
+// Copyright 2026 The alloy-rlp-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! What stands before a string or a list
+
+use crate::error::{Error, Result, of_item};
+use crate::{reading, writing};
+
+/// Whether a list or a string comes, and how many bytes it has.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Drop)]
+pub struct Header {
+    pub list: bool,
+    pub payload_length: usize,
+}
+
+impl Header {
+    /// Reads a header, and moves `buf` to the payload, all of which has to be there. A byte below 0x80 is a payload
+    /// without a header, so `buf` stays there. After an error, `buf` is as before.
+    pub fn decode(buf: &mut &[u8]) -> Result<Header>
+        ensures found {
+            (it : _) → result ≡ Ok it →
+            (payload rest : List ℕ) × (it.payload_length ≡ length payload) × (buf.new.now ≡ payload ++ rest)
+            × (buf.old.now ≡ specs.item it.list payload ++ rest)
+        }
+        ensures missing {
+            (error : _) → result ≡ Err error →
+            (buf.new.now ≡ buf.old.now)
+            × ((is_list : Bool) (payload rest : List ℕ) → buf.old.now ≢ specs.item is_list payload ++ rest)
+        }
+    {
+        let input = *buf;
+        let is_list = input.len() > 0 && input[0] >= 0xc0;
+        let read = if is_list { reading::list(input) } else { reading::string(input) };
+        match read {
+            Some((payload, rest)) => {
+                *buf = input.split_at(input.len() - rest.len() - payload.len()).1;
+                Ok(Header { list: is_list, payload_length: payload.len() })
+            }
+            None => Err(of_item(input, is_list)),
+        }
+    }
+
+    /// Reads a list or a string, moves `buf` past it, and gives its payload. After an error, `buf` is as before.
+    #[inline]
+    pub fn decode_bytes<'a>(buf: &mut &'a [u8], is_list: bool) -> Result<&'a [u8]>
+        ensures found {
+            (it : _) → result ≡ Ok it →
+            specs.Reads (specs.item is_list) (λ _. ⊤) buf.old.now it.now buf.new.now
+            × specs.Only (specs.item is_list) (λ _. ⊤) buf.old.now it.now buf.new.now
+        }
+        ensures missing {
+            (error : _) → result ≡ Err error →
+            (buf.new.now ≡ buf.old.now) × specs.None_fits (specs.item is_list) (λ _. ⊤) buf.old.now
+        }
+    {
+        let input = *buf;
+        let read = if is_list { reading::list(input) } else { reading::string(input) };
+        match read {
+            Some((payload, rest)) => {
+                *buf = rest;
+                Ok(payload)
+            }
+            None => Err(of_item(input, is_list)),
+        }
+    }
+
+    /// Writes the header after what is in `out`.
+    #[inline]
+    pub fn encode(&self, out: &mut Vec<u8>)
+        ensures {
+            out.new ≡ out.old ++ specs.header (cond self.now.list 0xc0 0x80) self.now.payload_length
+        }
+    {
+        writing::put_header(out, if self.list { 0xc0 } else { 0x80 }, self.payload_length);
+    }
+
+    /// How many bytes the header has.
+    #[inline]
+    pub fn length(&self) -> usize
+        ensures { result ≡ length (specs.header (cond self.now.list 0xc0 0x80) self.now.payload_length) }
+    {
+        crate::length_of_length(self.payload_length)
+    }
+
+    /// How many bytes the header and the payload have together. If that doesn't fit into a `usize`, it is the largest one.
+    #[inline]
+    pub fn length_with_payload(&self) -> usize
+        ensures {
+            result
+            ≡ specs.as_usize
+                (length (specs.header (cond self.now.list 0xc0 0x80) self.now.payload_length) + self.now.payload_length)
+        }
+    {
+        self.length().saturating_add(self.payload_length)
+    }
+}

@@ -1,0 +1,62 @@
+-- Copyright 2026 The alloy-rlp-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- That no value has an empty encoding
+
+from RattleGenerated.Prelude use ThisTarget
+mod impl_proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌
+use Rattle.core.contracts {𝓁} as core
+use Rattle.alloy_rlp.crate.declarations {𝓁} as contracts
+from Rattle.alloy_rlp.specs use AreBytes, Each, all_of, list, number, shortest, string
+from Rattle.alloy_rlp.specs.Lemmas.Items use sequence_some, string_some
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.alloy_rlp.types use encode-Bytes
+from native.List use length
+from std.Bool use Bool, cond
+from std.List use List
+from RattleGenerated.Prelude use ⊤
+from std.Path use ◌≡◌
+
+number_some : (n : ℕ) → 0 < length (number n)
+number_some n = string_some (shortest n)
+
+pub decode-impl-Decodable-for-bool-some : (it : Bool) → ⊤ → 0 < length (number (cond it 1 0))
+decode-impl-Decodable-for-bool-some it _ = number_some (cond it 1 0)
+
+pub decode-impl-Decodable-for-U256-some : (it : ℕ) → it < 2 ^ 256 → 0 < length (number it)
+decode-impl-Decodable-for-U256-some it _ = number_some it
+
+pub decode-impl-Decodable-for-u8-N-some : (N : ℕ) (it : List ℕ) → AreBytes it × (length it ≡ N) → 0 < length (string it)
+decode-impl-Decodable-for-u8-N-some _ it _ = string_some it
+
+pub decode-impl-Decodable-for-Bytes-some : (it : encode-Bytes) → AreBytes it.field-0 → 0 < length (string it.field-0)
+decode-impl-Decodable-for-Bytes-some it _ = string_some it.field-0
+
+pub decode-impl-Decodable-for-String-some : (it : List ℕ) → IsUtf8 it → 0 < length (string it)
+decode-impl-Decodable-for-String-some it _ = string_some it
+
+pub decode-impl-Decodable-for-u8-some : (it : ℕ) → it < 256 ^ 1 → 0 < length (number it)
+decode-impl-Decodable-for-u8-some it _ = number_some it
+
+pub decode-impl-Decodable-for-u16-some : (it : ℕ) → it < 256 ^ 2 → 0 < length (number it)
+decode-impl-Decodable-for-u16-some it _ = number_some it
+
+pub decode-impl-Decodable-for-u32-some : (it : ℕ) → it < 256 ^ 4 → 0 < length (number it)
+decode-impl-Decodable-for-u32-some it _ = number_some it
+
+pub decode-impl-Decodable-for-u64-some : (it : ℕ) → it < 256 ^ 8 → 0 < length (number it)
+decode-impl-Decodable-for-u64-some it _ = number_some it
+
+pub decode-impl-Decodable-for-u128-some : (it : ℕ) → it < 256 ^ 16 → 0 < length (number it)
+decode-impl-Decodable-for-u128-some it _ = number_some it
+
+pub decode-impl-Decodable-for-usize-some : (it : ℕ) → it < 256 ^ 8 → 0 < length (number it)
+decode-impl-Decodable-for-usize-some it _ = number_some it
+
+mod _ (T : Type 0) (T-Encodable : contracts.encode-Encodable-Members T)
+    (T-Decodable : contracts.decode-Decodable-Members T T-Encodable) (T-Drop : core.ops-Drop-Members {𝓁, 𝓁} T) where
+  pub decode-impl-Decodable-for-Vec-T-some : (it : List T) → Each T-Decodable.fits it →
+      0 < length (list T-Encodable.encoding it)
+  decode-impl-Decodable-for-Vec-T-some it _ = sequence_some (all_of T-Encodable.encoding it)

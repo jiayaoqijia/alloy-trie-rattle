@@ -1,7 +1,7 @@
 //! The nodes of a trie, from all of its entries at once
 
 use keccak::keccak256;
-use rlp::{put_list, put_number, put_string};
+use alloy_rlp::writing::{put_list, put_number, put_string};
 use std::marker::Model;
 use word::U256;
 

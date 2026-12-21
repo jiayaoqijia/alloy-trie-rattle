@@ -1,9 +1,12 @@
+-- Copyright 2026 The evm-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
 -- What a header looks like, and that no two are alike
 
 from Prim.Native.Nat use log2, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.core.specs.Numbers.Bits use of_big_endian
-from Rattle.rlp.specs use header, shortest
-from Rattle.rlp.specs.Lemmas.Numbers use digits_most, length-shortest, shortest_first, shortest_of, shortest_read
+from Rattle.alloy_rlp.specs.Strings use header, shortest
+from Rattle.alloy_rlp.specs.Lemmas.Numbers use digits_most, length-shortest, shortest_first, shortest_of, shortest_read
 from Rattle.word.specs use byte_length
 from Rattle.word.specs.Lemmas.Bytes use AreBytes, number_below
 from native.List use length, length-append

@@ -1,8 +1,12 @@
+// Copyright 2026 The evm-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! The examples of Ethereum's own page on RLP, https://ethereum.org/developers/docs/data-structures-and-encoding/rlp,
 //! and encodings that are not the shortest, which have to be refused
 
-use super::*;
-use word::U256;
+use crate::U256;
+use crate::reading::{fixed, list, number, string};
+use crate::writing::{put_list, put_number, put_string};
 
 fn string_is(bytes: &[u8], wanted: &[u8]) -> bool {
     let mut out = Vec::new();

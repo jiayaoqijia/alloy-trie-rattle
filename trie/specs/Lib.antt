@@ -7,7 +7,7 @@ pub mod Lemmas
 
 from Prim.Native.Nat use max, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
 from Rattle.keccak.specs use keccak256
-from Rattle.rlp.specs use number, sequence, string
+from Rattle.alloy_rlp.specs use number, sequence, string
 from native.Bool use eqb, ltb
 from native.List use drop, get_or, length, take
 from std.Bool use Bool, cond, false, true, ◌&&◌

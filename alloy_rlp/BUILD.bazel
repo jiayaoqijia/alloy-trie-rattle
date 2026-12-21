@@ -1,7 +1,7 @@
 load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
-    name = "rlp",
+    name = "alloy_rlp",
     visibility = ["//visibility:public"],
     deps = [
         "//word",
@@ -10,7 +10,7 @@ rattle_library(
 )
 
 rattle_test(
-    name = "rlp_test",
+    name = "alloy_rlp_test",
     size = "small",
-    crate = ":rlp",
+    crate = ":alloy_rlp",
 )

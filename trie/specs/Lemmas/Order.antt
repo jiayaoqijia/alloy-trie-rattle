@@ -2,7 +2,7 @@
 
 from Prim.Native.Nat use max, min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.keccak.specs use keccak256
-from Rattle.rlp.specs use sequence, string
+from Rattle.alloy_rlp.specs use sequence, string
 from Rattle.trie.specs use Entry, child, compact, each, ended, least, longest, node, prefix, root, shared, under
 from RattleGenerated.Prelude use ⊤
 from native.Bool use eqb, ltb

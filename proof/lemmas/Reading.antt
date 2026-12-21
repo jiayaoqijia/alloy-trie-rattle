@@ -10,9 +10,9 @@ from Rattle.proof.specs use
     to_link, visit, written
 from Rattle.proof.specs.Lemmas.Parsing use
     Item, compact_unique, item_apart, joined_append, link_item, opened, opened_compact, string_or_sequence, string_same
-from Rattle.rlp.specs use header, sequence, string
-from Rattle.rlp.specs.Lemmas.Headers use header_is
-from Rattle.rlp.specs.Lemmas.Unique use sequence_only, string_only
+from Rattle.alloy_rlp.specs use header, sequence, string
+from Rattle.alloy_rlp.specs.Lemmas.Headers use header_is
+from Rattle.alloy_rlp.specs.Lemmas.Unique use sequence_only, string_only
 from Rattle.trie.specs use compact, nibbles, pairs, shared
 from Rattle.word.specs.Lemmas.Bytes use AreBytes, bytes-head, bytes-tail
 from native.Bool use eqb, leb, ltb

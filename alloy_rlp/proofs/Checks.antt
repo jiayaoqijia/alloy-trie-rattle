@@ -1,0 +1,58 @@
+-- Copyright 2026 The alloy-rlp-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Tests of the definition alone. The proof checker computes the examples of the Yellow Paper's authors and of Ethereum's
+-- page on RLP from it, https://ethereum.org/developers/docs/data-structures-and-encoding/rlp.
+
+
+from Prim.Native.Nat use ◌-◌, ◌^◌
+from Rattle.alloy_rlp.specs use header, list, number, sequence, string
+from native.List use replicate
+from std.List use [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- "dog", the empty string, a byte below 0x80, and one that isn't
+dog : string [ 0x64, 0x6f, 0x67 ] ≡ [ 0x83, 0x64, 0x6f, 0x67 ]
+dog = refl
+
+nothing : string [] ≡ [ 0x80 ]
+nothing = refl
+
+plain : string [ 0x7f ] ≡ [ 0x7f ]
+plain = refl
+
+not_plain : string [ 0x80 ] ≡ [ 0x81, 0x80 ]
+not_plain = refl
+
+-- 0, 15 and 1024
+zero_is : number 0 ≡ [ 0x80 ]
+zero_is = refl
+
+fifteen : number 15 ≡ [ 0x0f ]
+fifteen = refl
+
+two_bytes : number 1024 ≡ [ 0x82, 0x04, 0x00 ]
+two_bytes = refl
+
+-- The largest number of 256 bits has 32 digits.
+largest : number (2 ^ 256 - 1) ≡ 0xa0 ∷ replicate 32 0xff
+unfolding replicate
+largest = refl
+
+-- [ "cat", "dog" ], and [ [], [[]], [ [], [[]] ] ]
+cat_dog : list string [ [ 0x63, 0x61, 0x74 ], [ 0x64, 0x6f, 0x67 ] ]
+    ≡ [ 0xc8, 0x83, 0x63, 0x61, 0x74, 0x83, 0x64, 0x6f, 0x67 ]
+cat_dog = refl
+
+sets : list sequence [ [], [ 0xc0 ], [ 0xc0, 0xc1, 0xc0 ] ] ≡ [ 0xc7, 0xc0, 0xc1, 0xc0, 0xc3, 0xc0, 0xc1, 0xc0 ]
+sets = refl
+
+-- A length from 56 on has bytes of its own.
+last_short : header 0x80 55 ≡ [ 0xb7 ]
+last_short = refl
+
+first_long : header 0x80 56 ≡ [ 0xb8, 0x38 ]
+first_long = refl
+
+long_list : header 0xc0 1024 ≡ [ 0xf9, 0x04, 0x00 ]
+long_list = refl

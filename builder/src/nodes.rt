@@ -3,7 +3,7 @@
 
 //! Branches that may still get children, and the nodes that they make when they are closed
 
-use rlp::{put_list, put_string};
+use alloy_rlp::writing::{put_list, put_string};
 use std::marker::Model;
 use trie::{compact, put_child};
 

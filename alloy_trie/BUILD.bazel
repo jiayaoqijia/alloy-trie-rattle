@@ -1,0 +1,12 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "alloy_trie",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//builder",
+        "//proof",
+        "//trie",
+        "@rattle//library/std",
+    ],
+)

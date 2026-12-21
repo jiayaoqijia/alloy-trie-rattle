@@ -1,7 +1,7 @@
 -- What `node` is for one entry and for more, and how far the keys reach
 
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.rlp.specs use sequence, string
+from Rattle.alloy_rlp.specs use sequence, string
 from Rattle.trie.specs use Entry, child, compact, each, ended, least, node, prefix, under
 from native.Bool use eqb, ltb
 from native.List use drop, drop_of_length-le, get_elem?, get_or, length, lengths, take

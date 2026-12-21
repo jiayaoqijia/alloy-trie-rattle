@@ -1,8 +1,11 @@
+-- Copyright 2026 The evm-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
 -- Numbers without leading zeros: each has one such list of bytes, and each such list is of one number.
 
 from Prim.Native.Nat use log2, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
-from Rattle.rlp.specs use shortest
+from Rattle.alloy_rlp.specs.Strings use shortest
 from Rattle.word.specs use byte_length
 from Rattle.word.specs.Lemmas.Bytes use AreBytes, bits_of_bytes, bytes-head, bytes-tail, number_below, number_front
 from native.Bits use log2_self-le, lt-log2_self, two-pow-le-two-pow
@@ -91,7 +94,7 @@ read_back (suc count) n small =
 bits_between : (n : ℕ) → 0 < n → (2 ^ log2 n ≤ n) × (n < 2 ^ suc (log2 n))
 bits_between n positive = (log2_self-le n (omega only (positive)) , lt-log2_self n)
 
-digits_of : (n : ℕ) → 0 < n → byte_length n ≡ suc (log2 n / 8)
+pub digits_of : (n : ℕ) → 0 < n → byte_length n ≡ suc (log2 n / 8)
 digits_of n positive = grind only (positive)
 
 pub digits_fit : (n : ℕ) → 0 < n → (256 ^ (log2 n / 8) ≤ n) × (n < 256 ^ suc (log2 n / 8))

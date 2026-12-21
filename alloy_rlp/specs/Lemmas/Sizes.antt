@@ -1,0 +1,68 @@
+-- Copyright 2026 The alloy-rlp-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- How long headers and numbers are, and what the encoding of a number looks like
+
+from Prim.Native.Nat use log2, suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from Rattle.alloy_rlp.specs.Strings use header, number, shortest, string
+from Rattle.alloy_rlp.specs.Lemmas.Numbers use
+    digits_most, digits_of, last_digits, length-shortest, shortest_first, shortest_read
+from Rattle.alloy_rlp.specs.Lemmas.Unique use form
+from Rattle.word.specs use byte_length
+from native.List use drop, length, length-append
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- From the zeros in front of a number of `8 * bytes` bits
+pub bytes_of_zeros : (bytes n above : ℕ) → 0 < n → log2 n + 1 + above ≡ 8 * bytes →
+    (above / 8 < bytes) × (byte_length n ≡ bytes - above / 8)
+bytes_of_zeros bytes n above positive whole =
+    let count = digits_of n positive in
+    (omega only (whole), omega only (count, whole))
+
+pub length-long_header : (base size : ℕ) → 0x38 ≤ size → size < 2 ^ 64 →
+    length (header base size) ≡ suc (byte_length size)
+length-long_header base size large small =
+    let count = length-shortest size (omega only (small)) in
+    grind only (large, count)
+
+of_one : (byte : ℕ) → of_big_endian [ byte ] ≡ byte
+of_one byte = omega
+
+one_left : (xs : List ℕ) (x n : ℕ) → length (x ∷ xs) ≡ n → n ≤ 1 → x ∷ xs ≡ [ x ]
+one_left [] _ _ _ _ = refl
+one_left (_ ∷ _) _ n count few = absurd (omega only (count, few))
+
+pub number_small : (n : ℕ) → 0 < n → n < 0x80 → number n ≡ [ n ]
+number_small n positive small =
+    let fits : n < 2 ^ 256 = omega only (small) in
+    let begins = shortest_first n positive fits in
+    let count : length (begins.0 ∷ begins.1) ≡ byte_length n = sym (ap length begins.3) ∙ length-shortest n fits in
+    let shape : shortest n ≡ [ begins.0 ] =
+      begins.3 ∙ one_left begins.1 begins.0 (byte_length n) count (digits_most 0 n positive (omega only (small))) in
+    let same : begins.0 ≡ n = sym (of_one begins.0) ∙ sym (ap of_big_endian shape) ∙ shortest_read n fits in
+    ap string (shape ∙ ap (λ it. [ it ]) same) ∙ grind only (small)
+
+pub number_large : (n : ℕ) → 0x80 ≤ n → n < 2 ^ 256 → number n ≡ (0x80 + byte_length n) ∷ shortest n
+number_large n large fits =
+    let few : byte_length n ≤ 32 = digits_most 31 n (omega only (large)) (omega only (fits)) in
+    elim (form (shortest n)) [
+        inl one ↦
+          absurd (omega only (one.1, large, sym (shortest_read n fits) ∙ ap of_big_endian one.2 ∙ of_one one.0))
+      | inr long ↦
+          let count : length (shortest n) ≡ byte_length n = length-shortest n fits in
+          long ∙ ap (λ it. header 0x80 it ++ shortest n) count ∙ grind only (few)
+    ]
+
+-- The shortest digits are the last ones of a longer list.
+pub shortest_end : (count n : ℕ) → byte_length n ≤ count → count ≤ 32 →
+    drop (count - byte_length n) (big_endian count n) ≡ shortest n
+shortest_end count n few most =
+    let size = byte_length n in
+    let part : (whole : ℕ) → size ≤ whole → drop (whole - size) (big_endian whole n) ≡ big_endian size n =
+      λ whole fits.
+        ap (λ it. drop (whole - size) (big_endian it n)) {x = whole} {y = whole - size + size} (omega only (fits))
+        ∙ last_digits (whole - size) size n in
+    part count few ∙ sym (part 32 (omega only (few, most)))

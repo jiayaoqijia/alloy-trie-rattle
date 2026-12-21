@@ -1,0 +1,239 @@
+// Copyright 2026 The alloy-rlp-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Which types can be read, and how
+
+use crate::encode::{Bytes, Encodable};
+use crate::error::{Error, Result, of_fixed, of_item, of_number, of_word};
+use crate::reading;
+use std::marker::Model;
+use word::U256;
+
+ghost { from Rattle.alloy_rlp.specs use Each, None_fits, Only, Reads };
+ghost { from Rattle.core.specs.Text.Utf8 use IsUtf8 };
+
+/// A type whose values RLP can read.
+pub trait Decodable: Encodable {
+    /// Which values the type has
+    ghost fits: { Self → Type 0 };
+    /// No value has an empty encoding.
+    ghost some: { (it : Self) → fits it → 0 < length (Self-Encodable.encoding it) };
+
+    /// Reads the value that comes first, and moves `buf` past it. After an error, `buf` is as before.
+    fn decode(buf: &mut &[u8]) -> Result<Self>
+        ensures found { (it : _) → result ≡ Ok it → Reads Self-Encodable.encoding fits buf.old.now it buf.new.now }
+        ensures only { (it : _) → result ≡ Ok it → Only Self-Encodable.encoding fits buf.old.now it buf.new.now }
+        ensures missing {
+            (error : _) → result ≡ Err error →
+            (buf.new.now ≡ buf.old.now) × None_fits Self-Encodable.encoding fits buf.old.now
+        };
+}
+
+/// The value that has exactly these bytes as its encoding.
+#[inline]
+pub fn decode_exact<T: Decodable + Drop>(bytes: &[u8]) -> Result<T>
+    ensures found {
+        (it : _) → result ≡ Ok it → T-Decodable.fits it × (bytes.now ≡ T-Encodable.encoding it)
+    }
+    ensures only {
+        (it : _) → result ≡ Ok it → (other : _) → T-Decodable.fits other → bytes.now ≡ T-Encodable.encoding other →
+        it ≡ other
+    }
+    ensures missing {
+        (error : _) → result ≡ Err error → (it : _) → T-Decodable.fits it → bytes.now ≢ T-Encodable.encoding it
+    }
+{
+    let mut left = bytes;
+    let value = T::decode(&mut left)?;
+    if left.len() != 0 {
+        return Err(Error::UnexpectedLength);
+    }
+    Ok(value)
+}
+
+macro_rules! numbers {
+    ($($type:ident $size:literal)*) => { $(
+        impl Decodable for $type {
+            ghost fits = { λ it. it < 256 ^ $size };
+
+            #[inline]
+            fn decode(buf: &mut &[u8]) -> Result<$type> {
+                let input = *buf;
+                match reading::uint(input, $size) {
+                    Some((number, rest)) => {
+                        *buf = rest;
+                        Ok(number as $type)
+                    }
+                    None => Err(of_number(input, $size)),
+                }
+            }
+        }
+    )* };
+}
+
+numbers! { u8 1 u16 2 u32 4 u64 8 u128 16 usize 8 }
+
+impl Decodable for bool {
+    ghost fits = { λ _. ⊤ };
+
+    #[inline]
+    fn decode(buf: &mut &[u8]) -> Result<bool> {
+        let input = *buf;
+        match reading::uint(input, 1) {
+            Some((number, rest)) => {
+                if number > 1 {
+                    return Err(Error::Custom("invalid bool value, must be 0 or 1"));
+                }
+                *buf = rest;
+                Ok(number == 1)
+            }
+            None => Err(of_number(input, 1)),
+        }
+    }
+}
+
+impl Decodable for U256 {
+    ghost fits = { λ it. it < 2 ^ 256 };
+
+    #[inline]
+    fn decode(buf: &mut &[u8]) -> Result<U256> {
+        let input = *buf;
+        match reading::number(input, 32) {
+            Some((number, rest)) => {
+                *buf = rest;
+                Ok(number)
+            }
+            None => Err(of_word(input)),
+        }
+    }
+}
+
+impl<const N: usize> Decodable for [u8; N] {
+    ghost fits = { λ it. specs.AreBytes it × (length it ≡ N) };
+
+    #[inline]
+    fn decode(buf: &mut &[u8]) -> Result<[u8; N]> {
+        let input = *buf;
+        match reading::string(input) {
+            Some((bytes, rest)) => {
+                if bytes.len() != N {
+                    return Err(Error::UnexpectedLength);
+                }
+                let mut whole = [0; N];
+                whole.copy_from_slice(bytes);
+                *buf = rest;
+                Ok(whole)
+            }
+            None => Err(of_fixed(input)),
+        }
+    }
+}
+
+impl Decodable for Bytes {
+    ghost fits = { λ it. specs.AreBytes it.field-0 };
+
+    #[inline]
+    fn decode(buf: &mut &[u8]) -> Result<Bytes> {
+        let input = *buf;
+        match reading::string(input) {
+            Some((bytes, rest)) => {
+                *buf = rest;
+                Ok(Bytes(bytes.to_vec()))
+            }
+            None => Err(of_item(input, false)),
+        }
+    }
+}
+
+impl Decodable for String {
+    ghost fits = { λ it. IsUtf8 it };
+
+    fn decode(buf: &mut &[u8]) -> Result<String> {
+        let input = *buf;
+        match reading::string(input) {
+            Some((bytes, rest)) => match String::from_utf8(bytes.to_vec()) {
+                Ok(text) => {
+                    *buf = rest;
+                    Ok(text)
+                }
+                Err(_) => Err(Error::Custom("invalid string")),
+            },
+            None => Err(of_item(input, false)),
+        }
+    }
+}
+
+impl<T: Decodable + Drop> Decodable for Vec<T> {
+    ghost fits = { Each T-Decodable.fits };
+
+    fn decode(buf: &mut &[u8]) -> Result<Vec<T>> {
+        let input = *buf;
+        match reading::list(input) {
+            Some((items, rest)) => {
+                let mut left = items;
+                let mut values: Vec<T> = Vec::new();
+                while left.len() != 0 {
+                    match T::decode(&mut left) {
+                        Ok(value) => values.push(value),
+                        Err(error) => return Err(error),
+                    }
+                }
+                *buf = rest;
+                Ok(values)
+            }
+            None => Err(of_item(input, true)),
+        }
+    }
+}
+
+/// The items of a list, to be read one by one, each as its own type. A contract sees it as the bytes that are left.
+#[derive(Drop)]
+pub struct Rlp<'a> {
+    payload_view: &'a [u8],
+}
+
+impl<'a> Model for Rlp<'a> {
+    ghost Value = { List ℕ };
+    ghost Rlp = { λ view. view.now };
+}
+
+impl<'a> Rlp<'a> {
+    /// The items of the list that `payload` begins with. What comes after the list is left out.
+    #[inline]
+    pub fn new(payload: &'a [u8]) -> Result<Rlp<'a>>
+        ensures found {
+            (it : _) → result ≡ Ok it → (rest : List ℕ) × (payload.now ≡ specs.sequence it ++ rest)
+        }
+        ensures missing {
+            (error : _) → result ≡ Err error → (items rest : List ℕ) → payload.now ≢ specs.sequence items ++ rest
+        }
+    {
+        match reading::list(payload) {
+            Some((items, _)) => Ok(Rlp { payload_view: items }),
+            None => Err(of_item(payload, true)),
+        }
+    }
+
+    /// The next item, or `None` at the end of the list. After an error, nothing has moved.
+    #[inline]
+    pub fn get_next<T: Decodable + Drop>(&mut self) -> Result<Option<T>>
+        ensures found {
+            (it : _) → result ≡ Ok (Some it) →
+            Reads T-Encodable.encoding T-Decodable.fits self.old it self.new
+            × Only T-Encodable.encoding T-Decodable.fits self.old it self.new
+        }
+        ensures end { result ≡ Ok None → (self.old ≡ []) × (self.new ≡ []) }
+        ensures missing {
+            (error : _) → result ≡ Err error →
+            (self.old ≢ []) × (self.new ≡ self.old) × None_fits T-Encodable.encoding T-Decodable.fits self.old
+        }
+    {
+        if self.payload_view.len() == 0 {
+            return Ok(None);
+        }
+        match T::decode(&mut self.payload_view) {
+            Ok(value) => Ok(Some(value)),
+            Err(error) => Err(error),
+        }
+    }
+}

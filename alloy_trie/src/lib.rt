@@ -1,0 +1,19 @@
+// Copyright 2026 The alloy-trie-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Ethereum's Merkle Patricia trie: roots, proofs of single values and their check, after the Rust crate `alloy-trie`
+//!
+//! Keys are in nibbles, which are numbers below 16, the high one of each byte first. `nibbles` makes them from bytes.
+
+#![targets("x86_64-linux")]
+#![total]
+
+pub use builder::{AddError, HashBuilder};
+pub use proof::{proven_value, prove, verify_proof, ProofError};
+pub use trie::{nibbles, ordered_root, root, Entry};
+
+/// The root of a trie without entries: the hash of 0x80
+pub const EMPTY_ROOT_HASH: [u8; 32] = [
+    0x56, 0xe8, 0x1f, 0x17, 0x1b, 0xcc, 0x55, 0xa6, 0xff, 0x83, 0x45, 0xe6, 0x92, 0xc0, 0xf8, 0x6e, 0x5b, 0x48, 0xe0, 0x1b,
+    0x99, 0x6c, 0xad, 0xc0, 0x01, 0x62, 0x2f, 0xb5, 0xe3, 0x63, 0xb4, 0x21,
+];

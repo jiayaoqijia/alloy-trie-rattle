@@ -1,0 +1,245 @@
+// Copyright 2026 The alloy-rlp-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Which types can be written, and how
+
+use crate::writing;
+use word::U256;
+
+ghost { from Rattle.alloy_rlp.specs use all_of, as_usize };
+
+/// A type whose values RLP can write.
+pub trait Encodable {
+    /// The bytes of a value
+    ghost encoding: { Self → List ℕ };
+
+    /// Writes the value after what is in `out`.
+    fn encode(&self, out: &mut Vec<u8>)
+        ensures { out.new ≡ out.old ++ encoding self.now };
+
+    /// How many bytes `encode` writes. If that doesn't fit into a `usize`, it is the largest one.
+    fn length(&self) -> usize
+        ensures { result ≡ as_usize (length (encoding self.now)) };
+}
+
+/// A string of bytes that owns them. `Vec<u8>` isn't one, since RLP writes it as a list of numbers.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Drop)]
+pub struct Bytes(pub Vec<u8>);
+
+/// How many bytes the header of a string or a list of `payload_length` bytes has, unless it is a byte below 0x80.
+#[inline]
+pub fn length_of_length(payload_length: usize) -> usize
+    ensures { result ≡ length (specs.header 0x80 payload_length) }
+    ensures list { result ≡ length (specs.header 0xc0 payload_length) }
+    ensures small { result ≤ 9 }
+{
+    if payload_length < 56 { 1 } else { 9 - (payload_length as u64).leading_zeros() as usize / 8 }
+}
+
+/// How many bytes a string takes
+#[inline]
+fn string_length(bytes: &[u8]) -> usize
+    ensures { result ≡ as_usize (length (specs.string bytes.now)) }
+{
+    if bytes.len() == 1 && bytes[0] < 0x80 {
+        return 1;
+    }
+    bytes.len().saturating_add(length_of_length(bytes.len()))
+}
+
+/// How many bytes a number takes
+#[inline]
+fn uint_length(number: u128) -> usize
+    ensures { result ≡ as_usize (length (specs.number number)) }
+{
+    if number < 0x80 { 1 } else { 17 - number.leading_zeros() as usize / 8 }
+}
+
+/// How many bytes the items of a list take
+fn payload_length<T: Encodable>(values: &[T]) -> usize
+    ensures { result ≡ as_usize (length (all_of T-Encodable.encoding values.now)) }
+{
+    let mut size: usize = 0;
+    for value in values {
+        size = size.saturating_add(value.length());
+    }
+    size
+}
+
+/// How many bytes a list of these values takes.
+#[inline]
+pub fn list_length<T: Encodable>(values: &[T]) -> usize
+    ensures { result ≡ as_usize (length (specs.list T-Encodable.encoding values.now)) }
+{
+    let size = payload_length(values);
+    size.saturating_add(length_of_length(size))
+}
+
+/// Writes a list of these values after what is in `out`.
+pub fn encode_list<T: Encodable>(values: &[T], out: &mut Vec<u8>)
+    ensures { out.new ≡ out.old ++ specs.list T-Encodable.encoding values.now }
+{
+    writing::put_header(out, 0xc0, payload_length(values));
+    for value in values {
+        value.encode(out);
+    }
+}
+
+/// The encoding of a value.
+#[inline]
+pub fn encode<T: Encodable + Drop>(value: T) -> Vec<u8>
+    ensures { result ≡ T-Encodable.encoding value }
+{
+    let mut out = Vec::new();
+    value.encode(&mut out);
+    out
+}
+
+macro_rules! numbers {
+    ($($type:ident)*) => { $(
+        impl Encodable for $type {
+            ghost encoding = { specs.number };
+
+            #[inline]
+            fn encode(&self, out: &mut Vec<u8>) {
+                writing::put_uint(out, *self as u128);
+            }
+
+            #[inline]
+            fn length(&self) -> usize {
+                uint_length(*self as u128)
+            }
+        }
+    )* };
+}
+
+numbers! { u8 u16 u32 u64 u128 usize }
+
+/// `true` is 1, and `false` is 0.
+impl Encodable for bool {
+    ghost encoding = { λ it. specs.number (cond it 1 0) };
+
+    #[inline]
+    fn encode(&self, out: &mut Vec<u8>) {
+        out.push(if *self { 1 } else { 0x80 });
+    }
+
+    #[inline]
+    fn length(&self) -> usize {
+        1
+    }
+}
+
+impl Encodable for U256 {
+    ghost encoding = { specs.number };
+
+    #[inline]
+    fn encode(&self, out: &mut Vec<u8>) {
+        writing::put_number(out, *self);
+    }
+
+    #[inline]
+    fn length(&self) -> usize {
+        let bytes = self.to_be_bytes();
+        string_length(&bytes[32 - self.byte_length() as usize..])
+    }
+}
+
+impl Encodable for &[u8] {
+    ghost encoding = { λ it. specs.string it.now };
+
+    #[inline]
+    fn encode(&self, out: &mut Vec<u8>) {
+        writing::put_string(out, *self);
+    }
+
+    #[inline]
+    fn length(&self) -> usize {
+        string_length(*self)
+    }
+}
+
+impl<const N: usize> Encodable for [u8; N] {
+    ghost encoding = { specs.string };
+
+    #[inline]
+    fn encode(&self, out: &mut Vec<u8>) {
+        writing::put_string(out, self);
+    }
+
+    #[inline]
+    fn length(&self) -> usize {
+        string_length(self)
+    }
+}
+
+impl Encodable for Bytes {
+    ghost encoding = { λ it. specs.string it.field-0 };
+
+    #[inline]
+    fn encode(&self, out: &mut Vec<u8>) {
+        writing::put_string(out, &self.0);
+    }
+
+    #[inline]
+    fn length(&self) -> usize {
+        string_length(&self.0)
+    }
+}
+
+impl Encodable for &str {
+    ghost encoding = { λ it. specs.string it.now };
+
+    #[inline]
+    fn encode(&self, out: &mut Vec<u8>) {
+        writing::put_string(out, self.as_bytes());
+    }
+
+    #[inline]
+    fn length(&self) -> usize {
+        string_length(self.as_bytes())
+    }
+}
+
+impl Encodable for String {
+    ghost encoding = { specs.string };
+
+    #[inline]
+    fn encode(&self, out: &mut Vec<u8>) {
+        writing::put_string(out, self.as_bytes());
+    }
+
+    #[inline]
+    fn length(&self) -> usize {
+        string_length(self.as_bytes())
+    }
+}
+
+/// A list of its items. So a `Vec<u8>` is a list of numbers, as in `alloy-rlp`.
+impl<T: Encodable> Encodable for Vec<T> {
+    ghost encoding = { specs.list T-Encodable.encoding };
+
+    #[inline]
+    fn encode(&self, out: &mut Vec<u8>) {
+        encode_list(self.as_slice(), out);
+    }
+
+    #[inline]
+    fn length(&self) -> usize {
+        list_length(self.as_slice())
+    }
+}
+
+impl<T: Encodable> Encodable for &T {
+    ghost encoding = { λ it. T-Encodable.encoding it.now };
+
+    #[inline]
+    fn encode(&self, out: &mut Vec<u8>) {
+        T::encode(*self, out);
+    }
+
+    #[inline]
+    fn length(&self) -> usize {
+        T::length(*self)
+    }
+}

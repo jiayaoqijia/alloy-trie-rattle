@@ -10,7 +10,7 @@ from Rattle.builder.specs.Lemmas.Prefixes use
     prefix_append, prefix_shift, shared_drop, shared_get, shared_part, under_all, under_append, under_none, under_other,
     under_same
 from Rattle.keccak.specs use keccak256
-from Rattle.rlp.specs use sequence, string
+from Rattle.alloy_rlp.specs use sequence, string
 from Rattle.trie.specs use Entry, child, compact, each, ended, longest, node, prefix, root, shared, under
 from Rattle.trie.specs.Lemmas.Nodes use node_more, node_one
 from Rattle.trie.specs.Lemmas.Order use All, shared_long, shared_self, shared_swap, take_shared
