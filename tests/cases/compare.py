@@ -12,11 +12,14 @@ them gives another answer than this library.
 
 import sys
 from collections import Counter
+from functools import lru_cache
 from itertools import combinations
+from multiprocessing import Pool
 
+import keccak
 from cases import compact, sequence, split, string
-from keccak import keccak256
 
+keccak256 = lru_cache(1000)(keccak.keccak256)
 EMPTY = keccak256(b"\x80")
 WAYS = {
     "geth": {
@@ -33,7 +36,7 @@ WAYS = {
         "rest": "it ignores bytes after a node",
         "flags": "it doesn't check all of the four bits that come before a key",
         "empty extension": "an extension may have an empty key",
-        "past": "it doesn't stop at an extension with another key, but reads its child too",
+        "past": "it goes on below an extension with another key, as far as the proof does",
         "after empty": "it ignores all nodes after the node of an empty trie",
         "unchecked": "it checks only the links on the key's way, and a node of 32 bytes may be inside another one",
         "no link": "it refuses an extension without a child",
@@ -169,14 +172,15 @@ def read(root, key, nodes, ways):
             if not key.startswith(walked):
                 if "past" not in ways:
                     break
-                if link[0] < 0xC0 and used == len(nodes):
-                    break
             if above == "branch" and "shapes" in ways and link[0] >= 0xC0 and len(split(link) or []) != 17:
                 raise No
             if link == b"\x80":
                 break
             inside = "extension"
-        if link[0] < 0xC0 or ("unchecked" in ways and len(link) == 33):
+        by_name = link[0] < 0xC0 or ("unchecked" in ways and len(link) == 33)
+        if "past" in ways and by_name and not key.startswith(walked) and used == len(nodes):
+            break
+        if by_name:
             node, inside = next_node(link[1:] if len(link) == 33 and link[0] == 0xA0 else b""), None
         else:
             node = link
@@ -215,41 +219,53 @@ def why_made(name, words, mine, other):
     return None
 
 
+def judge(answers):
+    """What one case adds to the counts and to the reasons, and what has no reason"""
+    text, mine, alloy, geth = answers
+    counts, reasons, unknown = [], [], []
+    words = text.split(" ")
+    case = None
+    if words[0] == "verify":
+        nodes = [] if words[4] == "-" else [bytes.fromhex(it) for it in words[4].split(".")[1:]]
+        expected = None if words[3] == "none" else bytes.fromhex(words[3][1:])
+        case = (bytes.fromhex(words[1]), "" if words[2] == "-" else words[2], expected, nodes)
+        counts.append(f"verify: {mine}")
+        own = answer(case, set())
+        counts.append(f"verify, the reading here: {'same' if own == mine else 'different'}")
+        if own != mine:
+            unknown.append((("the reading here", mine, own), text))
+    for name, other in (("alloy", alloy), ("geth", geth)):
+        if other == "skip":
+            counts.append(f"{words[0]}, {name}: not asked")
+            continue
+        counts.append(f"{words[0]}, {name}: {'same' if mine == other else 'different'}")
+        if mine == other:
+            continue
+        if case and other == "panic":
+            reason = "it gives no answer for a path of more than 64 nibbles"
+        elif case:
+            reason = why(name, case, other)
+            other = f"{other}, here {mine}"
+        else:
+            reason = why_made(name, words, mine, other)
+            other = "other"
+        if reason is None:
+            unknown.append(((name, words[0], other), text))
+        else:
+            reasons.append(f"{words[0]}, {name} {other}: {reason}")
+    return counts, reasons, unknown
+
+
 def main():
     lines = [open(name).read().splitlines() for name in sys.argv[1:5]]
     assert len({len(it) for it in lines}) == 1
     counts, reasons, unknown = Counter(), Counter(), {}
-    for text, mine, alloy, geth in zip(*lines):
-        words = text.split(" ")
-        case = None
-        if words[0] == "verify":
-            nodes = [] if words[4] == "-" else [bytes.fromhex(it) for it in words[4].split(".")[1:]]
-            expected = None if words[3] == "none" else bytes.fromhex(words[3][1:])
-            case = (bytes.fromhex(words[1]), "" if words[2] == "-" else words[2], expected, nodes)
-            counts[f"verify: {mine}"] += 1
-            own = answer(case, set())
-            counts[f"verify, the reading here: {'same' if own == mine else 'different'}"] += 1
-            if own != mine:
-                unknown.setdefault(("the reading here", mine, own), []).append(text)
-        for name, other in (("alloy", alloy), ("geth", geth)):
-            if other == "skip":
-                counts[f"{words[0]}, {name}: not asked"] += 1
-                continue
-            counts[f"{words[0]}, {name}: {'same' if mine == other else 'different'}"] += 1
-            if mine == other:
-                continue
-            if case and other == "panic":
-                reason = "it gives no answer for a path of more than 64 nibbles"
-            elif case:
-                reason = why(name, case, other)
-                other = f"{other}, here {mine}"
-            else:
-                reason = why_made(name, words, mine, other)
-                other = "other"
-            if reason is None:
-                unknown.setdefault((name, words[0], other), []).append(text)
-            else:
-                reasons[f"{words[0]}, {name} {other}: {reason}"] += 1
+    with Pool() as pool:
+        for some, more, without in pool.imap_unordered(judge, zip(*lines), chunksize=200):
+            counts.update(some)
+            reasons.update(more)
+            for group, text in without:
+                unknown.setdefault(group, []).append(text)
     for part in (counts, reasons):
         for name, count in sorted(part.items()):
             print(f"{count:8} {name}")
