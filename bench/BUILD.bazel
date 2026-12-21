@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "bench",
+    deps = [
+        "//alloy_trie",
+        "//keccak",
+        "@rattle//library/std",
+    ],
+    o3 = True,
+)
