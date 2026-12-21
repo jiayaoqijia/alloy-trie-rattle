@@ -1,0 +1,255 @@
+-- Copyright 2026 The alloy-trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod Verify ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from RattleGenerated.Prelude use Err, Ok, Result
+from RattleOwnership.References use RefValue
+from Rattle.keccak.specs use keccak256
+from Rattle.keccak.specs.Lemmas.Digest use length-keccak256
+use Rattle.proof.crate.needs as needs
+from Rattle.proof.specs use Proves, Shows, Small, Step, Valid, empty, go, joined, seen, stop
+from Rattle.proof.specs.Laws use sound
+from Rattle.proof.specs.Lemmas.Walking use
+    Leads, Next, Walk, goes_on, hash_tail, link_hash, nothing_left, shows_go, shows_stop, stop_here, used_all, walk_inside,
+    walk_next, walk_starts
+from Rattle.rlp.specs use string
+from native.List use drop, get_elem?, length, length-append
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+first_node : (xs : List (List ℕ)) (x : List ℕ) → get_elem? xs 0 ≡ some x → xs ≡ x ∷ drop 1 xs
+first_node [] x is = absurd (none-ne-some x is)
+first_node (y ∷ xs) x is = ap (λ it. it ∷ xs) (some-injective y x is)
+
+no_nodes : (xs : List (List ℕ)) → length xs ≡ 0 → xs ≡ []
+no_nodes [] _ = refl
+no_nodes (_ ∷ _) size = absurd (omega only (size))
+
+blank : (key : List ℕ) → Leads (string []) key (stop none)
+blank _ = (empty , tt , refl , refl)
+
+leads_to : {encoded path : List ℕ} {one two : Step} → Leads encoded path one → one ≡ two → Leads encoded path two
+leads_to leads is = (leads.0 , leads.1 , leads.2 , leads.3 ∙ is)
+
+ok_same : {A E : Type 0} (a b : A) → ◌≡◌ {A = Result A E} (Ok a) (Ok b) → a ≡ b
+ok_same {A} {E} a b is = ap out is
+  where
+    out : Result A E → A
+    out (Ok it) = it
+    out (Err _) = a
+
+pub verify-proven_value-returns-then-len-eq0-clause-proves {𝓁} : needs.verify-proven_value-returns-then-len-eq0-clause-proves-goal {𝓁}
+verify-proven_value-returns-then-len-eq0-clause-proves known answer is =
+    let proof = known.args.proof.now in
+    let key = known.args.key.now in
+    let nothing : proof ≡ [] = no_nodes proof (sym known.len.ensures.value ∙ known.if-len-eq0.is) in
+    let hashes : known.args.root.now ≡ keccak256 (string []) =
+      grind only (with_elements, known.keccak256.ensures.value, known.eq.ensures.value, known.if-not-eq.is) in
+    subst (λ it. Proves it known.args.root.now key (seen answer)) (sym nothing)
+      (hashes , subst (Shows [] (string []) key) (ap seen (ok_same none answer is)) (stop_here none (blank key)))
+
+pub verify-proven_value-returns-then-len-eq0-clause-only {𝓁} : needs.verify-proven_value-returns-then-len-eq0-clause-only-goal {𝓁}
+verify-proven_value-returns-then-len-eq0-clause-only known answer is other proves =
+    let proof = known.args.proof.now in
+    let key = known.args.key.now in
+    let nothing : proof ≡ [] = no_nodes proof (sym known.len.ensures.value ∙ known.if-len-eq0.is) in
+    let shows = (subst (λ it. Proves it known.args.root.now key other) nothing proves).1 in
+    (shows_stop none (omega only) (blank key) shows).1 ∙ ap seen (ok_same none answer is)
+
+pub verify-proven_value-returns-then-used-len-clause-refused {𝓁} : needs.verify-proven_value-returns-then-used-len-clause-refused-goal {𝓁}
+verify-proven_value-returns-then-used-len-clause-refused known _ _ other proves =
+    let walk = known.walk.invariant in
+    let here = known.step.ensures.found known.in-Some.field-0 known.in-Some.is in
+    let leads = leads_to here known.in-Stop.is in
+    let end = shows_stop (seen known.in-Stop.field-0) (omega (known.ranges-walk.node-length, known.wide_words)) leads
+      (walk.2 other proves) in
+    known.if-used-len.is (omega only (used_all known.args.proof.now known.walk.used end.0, walk.1,
+      known.len-in-Stop.ensures.value))
+
+pub verify-proven_value-returns-in-Stop-clause-proves {𝓁} : needs.verify-proven_value-returns-in-Stop-clause-proves-goal {𝓁}
+verify-proven_value-returns-in-Stop-clause-proves known answer is =
+    let walk = known.walk.invariant in
+    let here = known.step.ensures.found known.in-Some.field-0 known.in-Some.is in
+    let leads = leads_to here known.in-Stop.is in
+    let end : drop known.walk.used known.args.proof.now ≡ [] =
+      nothing_left known.args.proof.now known.walk.used
+        (omega only (known.if-used-len.is, known.len-in-Stop.ensures.value)) in
+    subst (Proves known.args.proof.now known.args.root.now known.args.key.now)
+      (ap seen (ok_same known.in-Stop.field-0 answer is))
+      (walk.3 (seen known.in-Stop.field-0)
+        (subst (λ it. Shows it known.walk.node.now known.walk.path.now (seen known.in-Stop.field-0)) (sym end)
+          (stop_here (seen known.in-Stop.field-0) leads)))
+
+pub verify-proven_value-returns-in-Stop-clause-only {𝓁} : needs.verify-proven_value-returns-in-Stop-clause-only-goal {𝓁}
+verify-proven_value-returns-in-Stop-clause-only known answer is other proves =
+    let walk = known.walk.invariant in
+    let here = known.step.ensures.found known.in-Some.field-0 known.in-Some.is in
+    let leads = leads_to here known.in-Stop.is in
+    (shows_stop (seen known.in-Stop.field-0) (omega (known.ranges-walk.node-length, known.wide_words)) leads
+      (walk.2 other proves)).1
+    ∙ ap seen (ok_same known.in-Stop.field-0 answer is)
+
+no_next : (below : List (List ℕ)) (link rest : List ℕ) (answer : Option (List ℕ)) → below ≡ [] → ¬ (Next below link rest answer)
+no_next [] _ _ _ _ found = found
+no_next (_ ∷ _) _ _ _ is _ = absurd (omega only (ap length is))
+
+pub verify-proven_value-returns-then-used-len-2-clause-refused {𝓁} : needs.verify-proven_value-returns-then-used-len-2-clause-refused-goal {𝓁}
+verify-proven_value-returns-then-used-len-2-clause-refused known _ _ other proves =
+    let walk = known.walk.invariant in
+    let here = known.step.ensures.found known.in-Some.field-0 known.in-Some.is in
+    let leads = leads_to here known.in-Go.is in
+    let link = known.in-Go.field-0.now in
+    let rest = known.in-Go.field-1.now in
+    let below = drop known.walk.used known.args.proof.now in
+    elim (shows_go link rest (omega (known.ranges-walk.node-length, known.wide_words)) leads (walk.2 other proves)) [
+        inl short ↦ omega only (short.0, known.if-len-lt32.is, known.len-in-Go.ensures.value)
+      | inr found ↦
+          no_next below link rest other
+            (nothing_left known.args.proof.now known.walk.used
+              (omega only (known.if-used-len-else-len-lt32.is, known.len-else-len-lt32.ensures.value))) found
+    ]
+
+pub verify-proven_value-returns-then-not-eq-3-clause-refused {𝓁} : needs.verify-proven_value-returns-then-not-eq-3-clause-refused-goal {𝓁}
+verify-proven_value-returns-then-not-eq-3-clause-refused known _ _ other proves =
+    let walk = known.walk.invariant in
+    let proof = known.args.proof.now in
+    let here = known.step.ensures.found known.in-Some.field-0 known.in-Some.is in
+    let leads = leads_to here known.in-Go.is in
+    let link = known.in-Go.field-0.now in
+    let rest = known.in-Go.field-1.now in
+    let next = known.element-proof-2.value in
+    let next_is : known.deref-next.result.now ≡ next = grind only (with_elements, known.deref-next.ensures.value) in
+    let left : drop known.walk.used proof ≡ next ∷ drop (known.walk.used + 1) proof =
+      drop_next proof known.walk.used known.element-proof-2.is in
+    let shows = subst (λ it. Shows it known.walk.node.now known.walk.path.now other) left (walk.2 other proves) in
+    elim (shows_go link rest (omega (known.ranges-walk.node-length, known.wide_words)) leads shows) [
+        inl short ↦ omega only (short.0, known.if-len-lt32.is, known.len-in-Go.ensures.value)
+      | inr found ↦ elim known.after-if-len-lt32-else-len-lt32.branch [
+            inl way ↦
+              omega only (found.0, way.if-len-lt32-else-len-lt32.is, known.len-else-len-lt32-2.ensures.value, ap length next_is)
+          | inr way ↦
+              let tail : drop 1 link ≡ keccak256 next =
+                ap (drop 1) found.1 ∙ hash_tail (keccak256 next) (length-keccak256 next) in
+              let one : way.index.result.now ≡ drop 1 link = grind only (with_elements, way.index.ensures.value) in
+              let two : way.index-else-len-lt32.result.now ≡ keccak256 next =
+                grind only (with_elements, way.index-else-len-lt32.ensures.value,
+                  way.keccak256-else-len-lt32.ensures.value, next_is) in
+              absurd (grind only (with_elements, way.eq-else-len-lt32.ensures.value, way.if-not-eq-else-len-lt32.is, one,
+                two, tail))
+        ]
+    ]
+
+pub verify-proven_value-walk-preserved {𝓁} : needs.verify-proven_value-walk-preserved-goal {𝓁}
+verify-proven_value-walk-preserved known =
+    let walk = known.walk.invariant in
+    let proof = known.args.proof.now in
+    let root = known.args.root.now in
+    let key = known.args.key.now in
+    let small : length known.walk.node.now < 2 ^ 64 = omega (known.ranges-walk.node-length, known.wide_words) in
+    let here = known.step.ensures.found known.in-Some.field-0 known.in-Some.is in
+    let leads = leads_to here known.in-Go.is in
+    let link = known.in-Go.field-0.now in
+    let rest = known.in-Go.field-1.now in
+    elim known.if-len-lt32.branch [
+        inl way ↦
+          subst (λ it. Walk proof root key it known.if-len-lt32.node.now rest) (sym way.used-is)
+            (subst (λ it. Walk proof root key known.walk.used it.now rest) (sym way.node-is)
+              (walk_inside proof root key known.walk.used known.walk.node.now known.walk.path.now link rest small walk leads
+                (omega only (way.if-len-lt32.is, known.len-in-Go.ensures.value))))
+      | inr way ↦
+          let next = way.element-proof-2.value in
+          let next_is : way.deref-next.result.now ≡ next = grind only (with_elements, way.deref-next.ensures.value) in
+          let left : drop known.walk.used proof ≡ next ∷ drop (known.walk.used + 1) proof =
+            drop_next proof known.walk.used way.element-proof-2.is in
+          let hash = link_hash link (goes_on known.walk.node.now known.walk.path.now link rest leads).0
+            (omega only (way.if-len-lt32.is, known.len-in-Go.ensures.value)) in
+          let one : way.index.result.now ≡ drop 1 link = grind only (with_elements, way.index.ensures.value) in
+          let two : way.index-else-len-lt32.result.now ≡ keccak256 next =
+            grind only (with_elements, way.index-else-len-lt32.ensures.value,
+              way.keccak256-else-len-lt32.ensures.value, next_is) in
+          let tail : drop 1 link ≡ keccak256 next =
+            grind only (with_elements, way.eq-else-len-lt32.ensures.value, way.if-not-eq-else-len-lt32.is, one, two) in
+          subst (λ it. Walk proof root key it known.if-len-lt32.node.now rest) (sym way.used.is ∙ sym way.used-is)
+            (subst (λ it. Walk proof root key (known.walk.used + 1) it rest) (sym next_is ∙ ap (λ it. it.now) (sym way.node-is))
+              (walk_next proof root key known.walk.used known.walk.node.now known.walk.path.now link rest next small walk
+                leads (omega only (way.if-used-len-else-len-lt32.is, way.len-else-len-lt32.ensures.value, walk.1)) left
+                (omega only (way.if-len-lt32-else-len-lt32.is, way.len-else-len-lt32-2.ensures.value, ap length next_is))
+                (hash.2 ∙ ap string (sym hash.3 ∙ tail))))
+    ]
+
+pub verify-proven_value-walk-smaller {𝓁} : needs.verify-proven_value-walk-smaller-goal {𝓁}
+verify-proven_value-walk-smaller known =
+    let proof = known.args.proof.now in
+    let here = known.step.ensures.found known.in-Some.field-0 known.in-Some.is in
+    let leads = leads_to here known.in-Go.is in
+    let link = known.in-Go.field-0.now in
+    let shorter = (goes_on known.walk.node.now known.walk.path.now link known.in-Go.field-1.now leads).1 in
+    elim known.if-len-lt32.branch [
+        inl way ↦
+          omega only (shorter, ap (λ it. length it.now) way.node-is,
+            ap (λ it. length (joined (drop it proof))) way.used-is)
+      | inr way ↦
+          let next = way.element-proof-2.value in
+          let next_is : way.deref-next.result.now ≡ next = grind only (with_elements, way.deref-next.ensures.value) in
+          let left : drop known.walk.used proof ≡ next ∷ drop (known.walk.used + 1) proof =
+            drop_next proof known.walk.used way.element-proof-2.is in
+          omega only (shorter, ap (λ it. length it.now) way.node-is, ap length next_is,
+            ap (λ it. length (joined it)) left, length-append next (joined (drop (known.walk.used + 1) proof)),
+            ap (λ it. length (joined (drop it proof))) (way.used-is ∙ way.used.is))
+    ]
+
+-- ---- With the value that was expected
+
+all_small : (nodes : List (List ℕ)) → ((index : ℕ) (item : List ℕ) → get_elem? nodes index ≡ some item → length item < 2 ^ 64)
+  → Small nodes
+all_small [] _ = tt
+all_small (first ∷ rest) each = (each 0 first refl , all_small rest (λ index item is. each (suc index) item is))
+
+pub verify-verify_proof-returns-then-not-is_same-clause-refused {𝓁} : needs.verify-verify_proof-returns-then-not-is_same-clause-refused-goal {𝓁}
+verify-verify_proof-returns-then-not-is_same-clause-refused known _ _ proves =
+    let both : seen known.args.expected ≡ seen known.in_ok-found.field-0 =
+      known.proven_value-found.ensures.only known.in_ok-found.field-0 known.in_ok-found.is (seen known.args.expected) proves in
+    elim known.after-match.branch [
+        inl way ↦ absurd (grind only (way.is_same-is, known.if-not-is_same.is))
+      | inr (inl way) ↦
+          let values : way.in-Some-3.field-0.now ≡ way.in-Some-2.field-0.now =
+            some-injective way.in-Some-3.field-0.now way.in-Some-2.field-0.now
+              (sym (ap seen way.in-Some-3.is) ∙ both ∙ ap seen way.in-Some-2.is) in
+          absurd (grind only (with_elements, values, way.eq-is_same.ensures.value, way.is_same-is, known.if-not-is_same.is))
+      | inr (inr way) ↦ elim way.match.branch [
+            inl other ↦
+              none-ne-some other.in-Some.field-0.now
+                (sym (sym (ap seen other.in-Some.is) ∙ both ∙ ap seen other.in-None.is))
+          | inr other ↦
+              none-ne-some other.in-Some-2.field-0.now
+                (sym (ap seen other.in-None-3.is) ∙ both ∙ ap seen other.in-Some-2.is)
+        ]
+    ]
+
+pub verify-verify_proof-returns-clause-sound {𝓁} : needs.verify-verify_proof-returns-clause-sound-goal {𝓁}
+verify-verify_proof-returns-clause-sound known _ entries each root_is =
+    let both : seen known.in_ok-found.field-0 ≡ seen known.args.expected =
+      elim known.after-match.branch [
+          inl way ↦ ap seen (way.in-None.is ∙ sym way.in-None-2.is)
+        | inr (inl way) ↦
+            let values : way.in-Some-2.field-0.now ≡ way.in-Some-3.field-0.now =
+              grind only (with_elements, way.eq-is_same.ensures.value, way.is_same-is, known.if-not-is_same.is) in
+            ap seen way.in-Some-2.is ∙ ap some values ∙ sym (ap seen way.in-Some-3.is)
+        | inr (inr way) ↦ absurd (grind only (way.is_same-is, known.if-not-is_same.is))
+      ] in
+    let proof = known.args.proof.now in
+    let key = known.args.key.now in
+    let proves : Proves proof known.args.root.now key (seen known.args.expected) =
+      subst (Proves proof known.args.root.now key) both
+        (known.proven_value-found.ensures.proves known.in_ok-found.field-0 known.in_ok-found.is) in
+    let small : Small proof =
+      all_small proof (λ index item is. let facts = known.ranges.proof-items-facts index item is in omega only (facts.0, known.wide_words.address_space)) in
+    sound entries proof key (seen known.args.expected) each small
+      (subst (λ it. Proves proof it key (seen known.args.expected)) root_is proves)

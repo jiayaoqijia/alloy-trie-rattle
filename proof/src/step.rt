@@ -1,0 +1,166 @@
+// Copyright 2026 The alloy-trie-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! One node of a proof: reads it, and follows a key through it.
+
+use std::marker::Model;
+
+ghost { from Rattle.rlp.specs use sequence, string };
+ghost { from Rattle.trie.specs use compact };
+ghost { from native.List use drop, get_elem?, length };
+
+/// Where a key leads in one node
+#[derive(Clone, Copy)]
+pub enum Step<'a, 'b> {
+    /// The search ends here, with a value or without one.
+    Stop(Option<&'a [u8]>),
+    /// It goes on in the node that the link names, with the rest of the key.
+    Go(&'a [u8], &'b [u8]),
+}
+
+impl<'a, 'b> Model for Step<'a, 'b> {
+    ghost Value = { specs.Step };
+    ghost Stop = { λ answer. specs.stop (specs.seen answer) };
+    ghost Go = { λ link rest. specs.go link.now rest.now };
+}
+
+/// The nibbles that a leaf or an extension has, and whether it is a leaf
+fn opened(compacted: &[u8]) -> Option<(Vec<u8>, bool)>
+    ensures found {
+        (it : _) → result ≡ Some it → (compacted.now ≡ compact it.0 it.1) × specs.Nibbles it.0
+    }
+    ensures missing {
+        result ≡ None → (path : List ℕ) (is_leaf : Bool) → specs.Nibbles path → compacted.now ≢ compact path is_leaf
+    }
+{
+    if compacted.len() == 0 {
+        return None;
+    }
+    let first = compacted[0];
+    if first >= 0x40 {
+        return None;
+    }
+    let is_odd = first / 16 % 2 == 1;
+    if !is_odd && first % 16 != 0 {
+        return None;
+    }
+    let mut path = Vec::new();
+    if is_odd {
+        path.push(first % 16);
+    }
+    path.extend_from_slice(&trie::nibbles(&compacted[1..]));
+    Some((path, first / 32 == 1))
+}
+
+/// The link that comes first, and what comes after it
+fn link(input: &[u8]) -> Option<(&[u8], &[u8])>
+    ensures found { (it : _) → result ≡ Some it → (input.now ≡ it.0.now ++ it.1.now) × specs.Link it.0.now }
+    ensures missing { result ≡ None → (link rest : List ℕ) → specs.Link link → input.now ≢ link ++ rest }
+{
+    if let Some((bytes, rest)) = rlp::string(input) {
+        if bytes.len() == 0 || bytes.len() == 32 {
+            return Some(input.split_at(input.len() - rest.len()));
+        }
+        return None;
+    }
+    let (_, rest) = rlp::list(input)?;
+    let size = input.len() - rest.len();
+    if size >= 32 {
+        return None;
+    }
+    Some(input.split_at(size))
+}
+
+/// A leaf or an extension, whose list has these items
+fn short<'a, 'b>(items: &'a [u8], path: &'b [u8]) -> Option<Step<'a, 'b>>
+    ensures found {
+        (it : _) → result ≡ Some it →
+        (node : specs.Node) × specs.Valid node × (sequence items.now ≡ specs.written node)
+        × (specs.visit node path.now ≡ it)
+    }
+    ensures missing {
+        result ≡ None → (node : specs.Node) → specs.Valid node → specs.Short node →
+        sequence items.now ≢ specs.written node
+    }
+{
+    let (compacted, second) = rlp::string(items)?;
+    let (part, is_leaf) = opened(compacted)?;
+    let common = trie::shared(&part, path, 0);
+    if is_leaf {
+        let (value, after) = rlp::string(second)?;
+        if after.len() != 0 {
+            return None;
+        }
+        if common == part.len() && part.len() == path.len() {
+            return Some(Step::Stop(Some(value)));
+        }
+        return Some(Step::Stop(None));
+    }
+    let (child, after) = link(second)?;
+    if after.len() != 0 || part.len() == 0 {
+        return None;
+    }
+    if common == part.len() {
+        return Some(Step::Go(child, &path[common..]));
+    }
+    Some(Step::Stop(None))
+}
+
+/// A branch, whose list has these items
+fn wide<'a, 'b>(items: &'a [u8], path: &'b [u8]) -> Option<Step<'a, 'b>>
+    ensures found {
+        (it : _) → result ≡ Some it →
+        (node : specs.Node) × specs.Valid node × (sequence items.now ≡ specs.written node)
+        × (specs.visit node path.now ≡ it)
+    }
+    ensures missing {
+        result ≡ None → (node : specs.Node) → specs.Valid node → specs.Wide node →
+        sequence items.now ≢ specs.written node
+    }
+{
+    // No child has the number 16.
+    let wanted = if path.len() == 0 { 16 } else { path[0] as usize };
+    let mut chosen = None;
+    let mut rest = items;
+    let mut i = 0usize;
+    while i < 16 {
+        let (child, after) = link(rest)?;
+        if i == wanted {
+            chosen = Some(child);
+        }
+        rest = after;
+        i += 1;
+    }
+    let (value, after) = rlp::string(rest)?;
+    if after.len() != 0 {
+        return None;
+    }
+    if path.len() == 0 {
+        return Some(Step::Stop(if value.len() == 0 { None } else { Some(value) }));
+    }
+    match chosen {
+        Some(child) => Some(Step::Go(child, &path[1..])),
+        None => Some(Step::Stop(None)),
+    }
+}
+
+/// Where the key leads in the node with these bytes. It's `None` if they aren't a node.
+pub fn step<'a, 'b>(encoded: &'a [u8], path: &'b [u8]) -> Option<Step<'a, 'b>>
+    ensures found {
+        (it : _) → result ≡ Some it →
+        (node : specs.Node) × specs.Valid node × (encoded.now ≡ specs.written node) × (specs.visit node path.now ≡ it)
+    }
+    ensures missing { result ≡ None → (node : specs.Node) → specs.Valid node → encoded.now ≢ specs.written node }
+{
+    if encoded.len() == 1 && encoded[0] == 0x80 {
+        return Some(Step::Stop(None));
+    }
+    let (items, after) = rlp::list(encoded)?;
+    if after.len() != 0 {
+        return None;
+    }
+    if let Some(found) = short(items, path) {
+        return Some(found);
+    }
+    wide(items, path)
+}

@@ -1,0 +1,489 @@
+-- Copyright 2026 The alloy-trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod Step ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from RattleOwnership.References use RefValue
+use Rattle.proof.crate.needs as needs
+from Rattle.proof.specs use
+    Link, Links, Nibbles, Node, Step, begins, branch, extension, go, held, joined, leaf, same, seen, stop,
+    to_link, visit, written, Valid, Wide
+from Rattle.proof.specs.Lemmas.Parsing use item_apart, link_item
+from Rattle.proof.specs.Lemmas.Trees use at_before, at_end, links_append, past_end
+from Rattle.proof.specs.Lemmas.Walking use Leads
+from Rattle.proof.specs.Lemmas.Reading use
+    Second, Shape, after_path, begins_shared, empty_bytes, even_bytes, is_list, joined_one, link_string, no_more, odd_bytes,
+    same_shared,
+    sequence_inside, shared_most, short_shape, split_front, wide_left
+from Rattle.rlp.specs use sequence, string
+from Rattle.trie.specs use compact, nibbles, shared
+from Rattle.word.specs.Lemmas.Bytes use AreBytes, bytes-drop
+from native.Bool use eqb
+from native.List use drop, get_elem?, length, length-append
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub first_rest : (xs : List ℕ) (x : ℕ) → get_elem? xs 0 ≡ some x → xs ≡ x ∷ drop 1 xs
+first_rest [] x is = absurd (none-ne-some x is)
+first_rest (y ∷ xs) x is = ap (λ it. it ∷ xs) (some-injective y x is)
+
+pub step-opened-returns-clause-found {𝓁} : needs.step-opened-returns-clause-found-goal {𝓁}
+step-opened-returns-clause-found known it is =
+    let input = known.args.compacted.now in
+    let first = known.element-compacted.value in
+    let whole : input ≡ first ∷ drop 1 input = first_rest input first known.element-compacted.is in
+    let rest : AreBytes (drop 1 input) = bytes-drop 1 input known.ranges.compacted-items in
+    let small : first < 0x40 = known.if-first-ge64.is in
+    let read : nibbles known.index.result.now ≡ nibbles (drop 1 input) = grind (known.index.ensures.value) in
+    let added : known.borrow-extend_from_slice.new ≡ known.if-is_odd.path ++ known.deref.result.now =
+      grind only (with_elements, known.extend_from_slice.ensures.value) in
+    let same_list : known.deref.result.now ≡ nibbles (drop 1 input) =
+      grind only (with_elements, known.deref.ensures.value, known.nibbles.ensures.value, read) in
+    subst (λ (it : List ℕ × Bool). (input ≡ compact it.0 it.1) × Nibbles it.0)
+      (some-injective (known.borrow-extend_from_slice.new , eqb (first / 32) 1) it is)
+      (elim known.if-is_odd.branch [
+          inl way ↦
+            let odd : first / 16 % 2 ≡ 1 = grind only (way.if-is_odd.is, known.is_odd.is) in
+            let good = odd_bytes first (drop 1 input) rest small odd in
+            let path : known.borrow-extend_from_slice.new ≡ (first % 16) ∷ nibbles (drop 1 input) =
+              grind only (added, same_list, way.path-is, way.push.ensures.value, known.new-path.ensures.value) in
+            ( whole ∙ good.0 ∙ ap (λ it. compact it (eqb (first / 32) 1)) (sym path)
+            , subst Nibbles (sym path) good.1 )
+        | inr way ↦
+            let even : ¬ (first / 16 % 2 ≡ 1) = grind only (way.if-is_odd.is, known.is_odd.is) in
+            let low : first % 16 ≡ 0 = elim known.not-then-not-is_odd.branch [
+                inl other ↦ absurd (grind only (other.if-not-is_odd.is, way.if-is_odd.is))
+              | inr other ↦ other.if-first-ne0.is
+            ] in
+            let good = even_bytes first (drop 1 input) rest small low even in
+            let path : known.borrow-extend_from_slice.new ≡ nibbles (drop 1 input) =
+              grind only (added, same_list, way.path-is, known.new-path.ensures.value) in
+            ( whole ∙ good.0 ∙ ap (λ it. compact it (eqb (first / 32) 1)) (sym path)
+            , subst Nibbles (sym path) good.1 )
+      ])
+
+pub step-link-returns-then-len-eq32-clause-found {𝓁} : needs.step-link-returns-then-len-eq32-clause-found-goal {𝓁}
+step-link-returns-then-len-eq32-clause-found known it is =
+    let input = known.args.input.now in
+    let bytes = known.in-Some.field-0.0.now in
+    let rest = known.in-Some.field-0.1.now in
+    let whole : input ≡ string bytes ++ rest = known.string.ensures.found known.in-Some.field-0 known.in-Some.is in
+    let split = split_front (string bytes) rest input
+      (known.len-then-len-eq32.result - known.len-then-len-eq32-2.result) whole
+      (ap₂ (λ a b. a - b) known.len-then-len-eq32.ensures.value known.len-then-len-eq32-2.ensures.value) in
+    let front : known.split_at.result.0.now ≡ string bytes = known.split_at.ensures.front ∙ split.0 in
+    let back : known.split_at.result.1.now ≡ rest = known.split_at.ensures.rest ∙ split.1 in
+    let valid : Link (string bytes) = elim known.after-if-len-eq0-in-Some.branch [
+        inl way ↦ inl (ap string (empty_bytes bytes (sym known.len.ensures.value ∙ way.if-len-eq0.is)))
+      | inr way ↦ inr (inl (bytes , sym way.len-else-len-eq0.ensures.value ∙ way.if-len-eq32.is , refl))
+    ] in
+    subst (λ (it : RefValue (List ℕ) × RefValue (List ℕ)). (input ≡ it.0.now ++ it.1.now) × Link it.0.now)
+      (some-injective known.split_at.result it is)
+      (whole ∙ ap₂ (λ a b. a ++ b) (sym front) (sym back) , subst Link (sym front) valid)
+
+pub step-link-returns-in-Some-clause-missing {𝓁} : needs.step-link-returns-in-Some-clause-missing-goal {𝓁}
+step-link-returns-in-Some-clause-missing known _ link more valid is =
+    let input = known.args.input.now in
+    let bytes = known.in-Some.field-0.0.now in
+    let limit : length input < 2 ^ 64 = omega (known.ranges.input-length, known.wide_words) in
+    let whole : input ≡ string bytes ++ known.in-Some.field-0.1.now =
+      known.string.ensures.found known.in-Some.field-0 known.in-Some.is in
+    elim (link_string bytes known.in-Some.field-0.1.now link more input limit whole valid is) [
+        inl none_there ↦ known.if-len-eq0.is (known.len.ensures.value ∙ none_there)
+      | inr full ↦ known.if-len-eq32.is (known.len-else-len-eq0.ensures.value ∙ full)
+    ]
+
+pub step-link-returns-clause-found {𝓁} : needs.step-link-returns-clause-found-goal {𝓁}
+step-link-returns-clause-found known it is =
+    let input = known.args.input.now in
+    let items = known.in_ok-rest.field-0.0.now in
+    let rest = known.in_ok-rest.field-0.1.now in
+    let whole : input ≡ sequence items ++ rest = known.list-rest.ensures.found known.in_ok-rest.field-0 known.in_ok-rest.is in
+    let split = split_front (sequence items) rest input known.size.result whole
+      (known.size.is ∙ ap₂ (λ a b. a - b) known.len-2.ensures.value known.len-3.ensures.value) in
+    let front : known.split_at-2.result.0.now ≡ sequence items = known.split_at-2.ensures.front ∙ split.0 in
+    let back : known.split_at-2.result.1.now ≡ rest = known.split_at-2.ensures.rest ∙ split.1 in
+    let size : length (sequence items) < 32 =
+      omega only (ap length whole, length-append (sequence items) rest, known.size.is, known.len-2.ensures.value,
+        known.len-3.ensures.value, known.if-size-ge32.is) in
+    subst (λ (it : RefValue (List ℕ) × RefValue (List ℕ)). (input ≡ it.0.now ++ it.1.now) × Link it.0.now)
+      (some-injective known.split_at-2.result it is)
+      (whole ∙ ap₂ (λ a b. a ++ b) (sym front) (sym back) , subst Link (sym front) (inr (inr (items , size , refl))))
+
+-- ---- A leaf or an extension
+
+pub step-short-returns-in_err-compacted-clause-missing {𝓁} : needs.step-short-returns-in_err-compacted-clause-missing-goal {𝓁}
+step-short-returns-in_err-compacted-clause-missing known _ node valid short is =
+    let shape = short_shape known.args.items.now node (omega (known.ranges.items-length, known.wide_words)) valid short is in
+    known.string-compacted.ensures.missing known.in_err-compacted.is (compact shape.0 shape.2) shape.1 shape.4
+
+pub step-short-returns-in_err-part-clause-missing {𝓁} : needs.step-short-returns-in_err-part-clause-missing-goal {𝓁}
+step-short-returns-in_err-part-clause-missing known _ node valid short is =
+    let shape = short_shape known.args.items.now node (omega (known.ranges.items-length, known.wide_words)) valid short is in
+    let split = known.string-compacted.ensures.only known.in_ok-compacted.field-0 known.in_ok-compacted.is
+      (compact shape.0 shape.2) shape.1 shape.4 in
+    known.opened-part.ensures.missing known.in_err-part.is shape.0 shape.2 shape.3 split.0
+
+pub step-short-returns-in_err-value-clause-missing {𝓁} : needs.step-short-returns-in_err-value-clause-missing-goal {𝓁}
+step-short-returns-in_err-value-clause-missing known _ node valid short is =
+    let items = known.args.items.now in
+    let shape = short_shape items node (omega (known.ranges.items-length, known.wide_words)) valid short is in
+    let part = known.opened-part.ensures.found known.in_ok-part.field-0 known.in_ok-part.is in
+    let second = after_path items known.in_ok-compacted.field-0.0.now known.in_ok-compacted.field-0.1.now
+      known.in_ok-part.field-0.0 known.in_ok-part.field-0.1
+      (known.string-compacted.ensures.only known.in_ok-compacted.field-0 known.in_ok-compacted.is) part.0 part.1 shape in
+    let leaf_has = subst (λ it. Second it known.in_ok-part.field-0.0 known.in_ok-compacted.field-0.1.now)
+      known.if-is_leaf.is second in
+    known.string-value.ensures.missing known.in_err-value.is leaf_has.0 []
+      (leaf_has.1 ∙ sym (append-nil (string leaf_has.0)))
+
+pub step-short-returns-then-len-ne0-clause-missing {𝓁} : needs.step-short-returns-then-len-ne0-clause-missing-goal {𝓁}
+step-short-returns-then-len-ne0-clause-missing known _ node valid short is =
+    let items = known.args.items.now in
+    let shape = short_shape items node (omega (known.ranges.items-length, known.wide_words)) valid short is in
+    let part = known.opened-part.ensures.found known.in_ok-part.field-0 known.in_ok-part.is in
+    let second = after_path items known.in_ok-compacted.field-0.0.now known.in_ok-compacted.field-0.1.now
+      known.in_ok-part.field-0.0 known.in_ok-part.field-0.1
+      (known.string-compacted.ensures.only known.in_ok-compacted.field-0 known.in_ok-compacted.is) part.0 part.1 shape in
+    let leaf_has = subst (λ it. Second it known.in_ok-part.field-0.0 known.in_ok-compacted.field-0.1.now)
+      known.if-is_leaf.is second in
+    let end = known.string-value.ensures.only known.in_ok-value.field-0 known.in_ok-value.is leaf_has.0 []
+      (leaf_has.1 ∙ sym (append-nil (string leaf_has.0))) in
+    known.if-len-ne0.is (known.len.ensures.value ∙ ap length end.1)
+
+pub step-short-returns-in_err-child-clause-missing {𝓁} : needs.step-short-returns-in_err-child-clause-missing-goal {𝓁}
+step-short-returns-in_err-child-clause-missing known _ node valid short is =
+    let items = known.args.items.now in
+    let shape = short_shape items node (omega (known.ranges.items-length, known.wide_words)) valid short is in
+    let part = known.opened-part.ensures.found known.in_ok-part.field-0 known.in_ok-part.is in
+    let second = after_path items known.in_ok-compacted.field-0.0.now known.in_ok-compacted.field-0.1.now
+      known.in_ok-part.field-0.0 known.in_ok-part.field-0.1
+      (known.string-compacted.ensures.only known.in_ok-compacted.field-0 known.in_ok-compacted.is) part.0 part.1 shape in
+    let has = subst (λ it. Second it known.in_ok-part.field-0.0 known.in_ok-compacted.field-0.1.now)
+      known.if-is_leaf.is second in
+    let rest = known.in_ok-compacted.field-0.1.now in
+    known.link-child.ensures.missing known.in_err-child.is rest [] has.1 (sym (append-nil rest))
+
+pub step-short-returns-then-len-eq0-clause-missing {𝓁} : needs.step-short-returns-then-len-eq0-clause-missing-goal {𝓁}
+step-short-returns-then-len-eq0-clause-missing known _ node valid short is =
+    let items = known.args.items.now in
+    let shape = short_shape items node (omega (known.ranges.items-length, known.wide_words)) valid short is in
+    let part = known.opened-part.ensures.found known.in_ok-part.field-0 known.in_ok-part.is in
+    let second = after_path items known.in_ok-compacted.field-0.0.now known.in_ok-compacted.field-0.1.now
+      known.in_ok-part.field-0.0 known.in_ok-part.field-0.1
+      (known.string-compacted.ensures.only known.in_ok-compacted.field-0 known.in_ok-compacted.is) part.0 part.1 shape in
+    let has = subst (λ it. Second it known.in_ok-part.field-0.0 known.in_ok-compacted.field-0.1.now)
+      known.if-is_leaf.is second in
+    let rest = known.in_ok-compacted.field-0.1.now in
+    let link = known.link-child.ensures.found known.in_ok-child.field-0 known.in_ok-child.is in
+    let end = item_apart rest known.in_ok-child.field-0.0.now [] known.in_ok-child.field-0.1.now
+      (omega (length-append rest [], known.ranges-value-field-0.value-field-1-length, known.wide_words))
+      (link_item rest has.1) (link_item known.in_ok-child.field-0.0.now link.1) (append-nil rest ∙ link.0) in
+    elim known.after-if-len-ne0-2.branch [
+        inl way ↦ way.if-len-ne0-2.is (known.len-2.ensures.value ∙ ap length (sym end.1))
+      | inr way ↦ omega only (has.0, way.if-len-eq0.is, way.len-else-len-ne0.ensures.value)
+    ]
+
+-- The node that has been read
+leaf_leads : (items compacted second value rest path key : List ℕ) (is_leaf : Bool) → items ≡ string compacted ++ second
+  → second ≡ string value ++ rest → length rest ≡ 0 → compacted ≡ compact path is_leaf → Nibbles path → is_leaf ≡ true
+  → Leads (sequence items) key (stop (cond (same path key) (some value) none))
+leaf_leads items compacted second value rest path key is_leaf whole more end is nibbles_are leafy =
+    ( leaf path value , nibbles_are
+    , ap sequence (whole ∙ ap₂ (λ a b. string a ++ b) (is ∙ ap (compact path) leafy)
+        (more ∙ ap (λ it. string value ++ it) (empty_bytes rest end) ∙ append-nil (string value)))
+    , refl )
+
+extension_leads : (items compacted second link rest path key : List ℕ) (is_leaf : Bool) → items ≡ string compacted ++ second
+  → second ≡ link ++ rest → length rest ≡ 0 → compacted ≡ compact path is_leaf → Nibbles path → is_leaf ≡ false
+  → 0 < length path → Link link
+  → Leads (sequence items) key (cond (begins path key) (go link (drop (length path) key)) (stop none))
+extension_leads items compacted second link rest path key is_leaf whole more end is nibbles_are leafy some_nibble valid =
+    ( extension path link , (nibbles_are , some_nibble , valid)
+    , ap sequence (whole ∙ ap₂ (λ a b. string a ++ b) (is ∙ ap (compact path) leafy)
+        (more ∙ ap (λ it. link ++ it) (empty_bytes rest end) ∙ append-nil link))
+    , refl )
+
+pub step-short-returns-then-len-len-clause-found {𝓁} : needs.step-short-returns-then-len-len-clause-found-goal {𝓁}
+step-short-returns-then-len-len-clause-found known it is =
+    let path = known.in_ok-part.field-0.0 in
+    let key = known.args.path.now in
+    let value = known.in_ok-value.field-0.0.now in
+    let part = known.opened-part.ensures.found known.in_ok-part.field-0 known.in_ok-part.is in
+    let leads = leaf_leads known.args.items.now known.in_ok-compacted.field-0.0.now known.in_ok-compacted.field-0.1.now
+      value known.in_ok-value.field-0.1.now path key known.in_ok-part.field-0.1
+      (known.string-compacted.ensures.found known.in_ok-compacted.field-0 known.in_ok-compacted.is)
+      (known.string-value.ensures.found known.in_ok-value.field-0 known.in_ok-value.is)
+      (sym known.len.ensures.value ∙ known.if-len-ne0.is) part.0 part.1 known.if-is_leaf.is in
+    let list_is : known.deref.result.now ≡ path = grind only (with_elements, known.deref.ensures.value) in
+    let common : known.shared-common.result ≡ shared path key =
+      known.shared-common.ensures.value ∙ ap (λ it. shared it key) list_is in
+    let all : shared path key ≡ length path =
+      sym common ∙ known.if-common-len.is ∙ known.len-then-is_leaf.ensures.value in
+    let equal : same path key ≡ true =
+      same_shared path key ∙ grind only (all, known.len-then-common-len.ensures.value,
+        known.len-then-common-len-2.ensures.value, known.if-len-len.is) in
+    subst (Leads (sequence known.args.items.now) key)
+      (ap (λ it. stop (cond it (some value) none)) equal ∙ some-injective (stop (some value)) it is) leads
+
+pub step-short-returns-then-is_leaf-clause-found {𝓁} : needs.step-short-returns-then-is_leaf-clause-found-goal {𝓁}
+step-short-returns-then-is_leaf-clause-found known it is =
+    let path = known.in_ok-part.field-0.0 in
+    let key = known.args.path.now in
+    let value = known.in_ok-value.field-0.0.now in
+    let part = known.opened-part.ensures.found known.in_ok-part.field-0 known.in_ok-part.is in
+    let leads = leaf_leads known.args.items.now known.in_ok-compacted.field-0.0.now known.in_ok-compacted.field-0.1.now
+      value known.in_ok-value.field-0.1.now path key known.in_ok-part.field-0.1
+      (known.string-compacted.ensures.found known.in_ok-compacted.field-0 known.in_ok-compacted.is)
+      (known.string-value.ensures.found known.in_ok-value.field-0 known.in_ok-value.is)
+      (sym known.len.ensures.value ∙ known.if-len-ne0.is) part.0 part.1 known.if-is_leaf.is in
+    let list_is : known.deref.result.now ≡ path = grind only (with_elements, known.deref.ensures.value) in
+    let common : known.shared-common.result ≡ shared path key =
+      known.shared-common.ensures.value ∙ ap (λ it. shared it key) list_is in
+    let other : same path key ≡ false = elim known.not-then-common-len.branch [
+        inl way ↦
+          same_shared path key ∙ grind only (common, way.if-common-len.is, known.len-then-is_leaf.ensures.value)
+      | inr way ↦
+          same_shared path key ∙ grind only (way.len-then-common-len.ensures.value,
+            way.len-then-common-len-2.ensures.value, way.if-len-len.is)
+    ] in
+    subst (Leads (sequence known.args.items.now) key)
+      (ap (λ it. stop (cond it (some value) none)) other ∙ some-injective (stop none) it is) leads
+
+pub step-short-index-requires {𝓁} : needs.step-short-index-requires-goal {𝓁}
+step-short-index-requires known =
+    let path = known.in_ok-part.field-0.0 in
+    let key = known.args.path.now in
+    let list_is : known.deref.result.now ≡ path = grind only (with_elements, known.deref.ensures.value) in
+    let common : known.shared-common.result ≡ shared path key =
+      known.shared-common.ensures.value ∙ ap (λ it. shared it key) list_is in
+    grind (common, shared_most path key)
+
+pub step-short-returns-then-common-len-clause-found {𝓁} : needs.step-short-returns-then-common-len-clause-found-goal {𝓁}
+step-short-returns-then-common-len-clause-found known it is =
+    let path = known.in_ok-part.field-0.0 in
+    let key = known.args.path.now in
+    let child = known.in_ok-child.field-0.0.now in
+    let part = known.opened-part.ensures.found known.in_ok-part.field-0 known.in_ok-part.is in
+    let link = known.link-child.ensures.found known.in_ok-child.field-0 known.in_ok-child.is in
+    let some_nibble : 0 < length path = omega only (known.if-len-eq0.is, known.len-else-len-ne0.ensures.value) in
+    let leads = extension_leads known.args.items.now known.in_ok-compacted.field-0.0.now
+      known.in_ok-compacted.field-0.1.now child known.in_ok-child.field-0.1.now path key known.in_ok-part.field-0.1
+      (known.string-compacted.ensures.found known.in_ok-compacted.field-0 known.in_ok-compacted.is) link.0
+      (sym known.len-2.ensures.value ∙ known.if-len-ne0-2.is) part.0 part.1 known.if-is_leaf.is some_nibble link.1 in
+    let list_is : known.deref.result.now ≡ path = grind only (with_elements, known.deref.ensures.value) in
+    let common : known.shared-common.result ≡ shared path key =
+      known.shared-common.ensures.value ∙ ap (λ it. shared it key) list_is in
+    let size : known.shared-common.result ≡ length path = known.if-common-len-2.is ∙ known.len-3.ensures.value in
+    let yes_ : begins path key ≡ true = begins_shared path key ∙ grind only (common, size) in
+    let rest : known.index.result.now ≡ drop (length path) key =
+      grind only (with_elements, known.index.ensures.value, size) in
+    subst (Leads (sequence known.args.items.now) key)
+      (ap (λ it. cond it (go child (drop (length path) key)) (stop none)) yes_
+        ∙ ap (λ it. go child it) (sym rest) ∙ some-injective (go child known.index.result.now) it is) leads
+
+pub step-short-returns-clause-found {𝓁} : needs.step-short-returns-clause-found-goal {𝓁}
+step-short-returns-clause-found known it is =
+    let path = known.in_ok-part.field-0.0 in
+    let key = known.args.path.now in
+    let child = known.in_ok-child.field-0.0.now in
+    let part = known.opened-part.ensures.found known.in_ok-part.field-0 known.in_ok-part.is in
+    let link = known.link-child.ensures.found known.in_ok-child.field-0 known.in_ok-child.is in
+    let some_nibble : 0 < length path = omega only (known.if-len-eq0.is, known.len-else-len-ne0.ensures.value) in
+    let leads = extension_leads known.args.items.now known.in_ok-compacted.field-0.0.now
+      known.in_ok-compacted.field-0.1.now child known.in_ok-child.field-0.1.now path key known.in_ok-part.field-0.1
+      (known.string-compacted.ensures.found known.in_ok-compacted.field-0 known.in_ok-compacted.is) link.0
+      (sym known.len-2.ensures.value ∙ known.if-len-ne0-2.is) part.0 part.1 known.if-is_leaf.is some_nibble link.1 in
+    let list_is : known.deref.result.now ≡ path = grind only (with_elements, known.deref.ensures.value) in
+    let common : known.shared-common.result ≡ shared path key =
+      known.shared-common.ensures.value ∙ ap (λ it. shared it key) list_is in
+    let no_ : begins path key ≡ false =
+      begins_shared path key ∙ grind only (common, known.if-common-len-2.is, known.len-3.ensures.value) in
+    subst (Leads (sequence known.args.items.now) key)
+      (ap (λ it. cond it (go child (drop (length path) key)) (stop none)) no_ ∙ some-injective (stop none) it is) leads
+
+-- ---- A branch
+
+pub step-wide-loop-i-init {𝓁} : needs.step-wide-loop-i-init-goal {𝓁}
+step-wide-loop-i-init known =
+    ([] , refl , tt , omega only , refl , sym (past_end [] known.if-len-eq0.wanted (omega only)))
+
+no_link : (more : List (List ℕ)) (value rest : List ℕ)
+  → ((link after : List ℕ) → Link link → ¬ (rest ≡ link ++ after)) → 0 < length more → Links more
+  → rest ≡ joined more ++ string value → ⊥
+no_link [] _ _ _ some_link _ _ = absurd (omega only (some_link))
+no_link (first ∷ more) value _ missing _ each is =
+    missing first (joined more ++ string value) each.0 (is ∙ append_assoc first (joined more) (string value))
+
+pub step-wide-returns-in_err-child-clause-missing {𝓁} : needs.step-wide-returns-in_err-child-clause-missing-goal {𝓁}
+step-wide-returns-in_err-child-clause-missing known _ node valid wide is =
+    let now = known.loop-i.invariant in
+    let left = wide_left known.args.items.now node now.0 known.loop-i.rest.now
+      (omega (known.ranges.items-length, known.wide_words)) valid wide is now.2 (omega only (now.1, now.3)) now.4 in
+    no_link left.0 left.1 known.loop-i.rest.now (known.link-child.ensures.missing known.in_err-child.is)
+      (omega only (left.2, now.1, known.loop-i-test.is)) left.3 left.4
+
+pub step-wide-loop-i-preserved {𝓁} : needs.step-wide-loop-i-preserved-goal {𝓁}
+step-wide-loop-i-preserved known =
+    let now = known.loop-i.invariant in
+    let found = known.in_ok-child.field-0 in
+    let link = known.link-child.ensures.found found known.in_ok-child.is in
+    ( now.0 ++ found.0.now ∷ []
+    , length-append now.0 (found.0.now ∷ []) ∙ omega only (now.1, known.i.is)
+    , links_append now.0 (found.0.now ∷ []) now.2 (link.1 , tt)
+    , omega only (known.i.is, known.loop-i-test.is)
+    , now.4 ∙ joined_one now.0 found.0.now found.1.now known.loop-i.rest.now link.0
+    , elim known.if-i-wanted.branch [
+          inl way ↦
+            ap seen way.chosen-is
+            ∙ sym (at_end now.0 found.0.now known.if-len-eq0.wanted (sym way.if-i-wanted.is ∙ sym now.1))
+        | inr way ↦
+            ap seen way.chosen-is ∙ now.5
+            ∙ unchanged now.0 found.0.now known.if-len-eq0.wanted (λ same. way.if-i-wanted.is (sym now.1 ∙ same))
+      ]
+    )
+  where
+    unchanged : (before : List (List ℕ)) (link : List ℕ) (n : ℕ) → ¬ (length before ≡ n)
+      → get_elem? before n ≡ get_elem? (before ++ link ∷ []) n
+    unchanged before link n other =
+      let cases : (n < length before) ⊎ (length before + 1 ≤ n) = omega in
+      elim cases [
+          inl less ↦ sym (at_before before link n less)
+        | inr more ↦
+            past_end before n (omega only (more))
+            ∙ sym (past_end (before ++ link ∷ []) n (omega only (more, length-append before (link ∷ []))))
+      ]
+
+-- After the links, only the value is left.
+only_value : (items : List ℕ) (node : Node) (before : List (List ℕ)) (rest : List ℕ) → length items < 2 ^ 63
+  → Valid node → Wide node → sequence items ≡ written node → Links before → length before ≡ 16
+  → items ≡ joined before ++ rest → (value : List ℕ) × (rest ≡ string value ++ [])
+only_value items node before rest small valid wide is links full whole =
+    let left = wide_left items node before rest small valid wide is links (omega only (full)) whole in
+    ( left.1
+    , left.4 ∙ ap (λ it. joined it ++ string left.1) (no_more before left.0 (omega only (full)) left.2)
+      ∙ sym (append-nil (string left.1)) )
+
+pub step-wide-returns-in_err-value-clause-missing {𝓁} : needs.step-wide-returns-in_err-value-clause-missing-goal {𝓁}
+step-wide-returns-in_err-value-clause-missing known _ node valid wide is =
+    let now = known.loop-i.invariant in
+    let left = only_value known.args.items.now node now.0 known.loop-i.rest.now
+      (omega (known.ranges.items-length, known.wide_words)) valid wide is now.2
+      (omega only (now.1, now.3, known.loop-i-test.is)) now.4 in
+    known.string-value.ensures.missing known.in_err-value.is left.0 [] left.1
+
+pub step-wide-returns-then-len-ne0-clause-missing {𝓁} : needs.step-wide-returns-then-len-ne0-clause-missing-goal {𝓁}
+step-wide-returns-then-len-ne0-clause-missing known _ node valid wide is =
+    let now = known.loop-i.invariant in
+    let left = only_value known.args.items.now node now.0 known.loop-i.rest.now
+      (omega (known.ranges.items-length, known.wide_words)) valid wide is now.2
+      (omega only (now.1, now.3, known.loop-i-test.is)) now.4 in
+    let end = known.string-value.ensures.only known.in_ok-value.field-0 known.in_ok-value.is left.0 [] left.1 in
+    known.if-len-ne0.is (known.len-2.ensures.value ∙ ap length end.1)
+
+branch_leads : (items rest value after key : List ℕ) (before : List (List ℕ)) → length before ≡ 16 → Links before
+  → items ≡ joined before ++ rest → rest ≡ string value ++ after → length after ≡ 0
+  → Leads (sequence items) key (visit (branch before value) key)
+branch_leads items rest value after key before full links whole more end =
+    ( branch before value , (full , links)
+    , ap sequence (whole ∙ ap (λ it. joined before ++ it)
+        (more ∙ ap (λ it. string value ++ it) (empty_bytes after end) ∙ append-nil (string value)))
+    , refl )
+
+held_some : (value : List ℕ) → ¬ (length value ≡ 0) → held value ≡ some value
+held_some [] some_byte = absurd (some_byte refl)
+held_some (_ ∷ _) _ = refl
+
+pub step-wide-returns-then-len-eq0-clause-found {𝓁} : needs.step-wide-returns-then-len-eq0-clause-found-goal {𝓁}
+step-wide-returns-then-len-eq0-clause-found known it is =
+    let now = known.loop-i.invariant in
+    let key = known.args.path.now in
+    let value = known.in_ok-value.field-0.0.now in
+    let leads = branch_leads known.args.items.now known.loop-i.rest.now value known.in_ok-value.field-0.1.now key now.0
+      (omega only (now.1, now.3, known.loop-i-test.is)) now.2 now.4
+      (known.string-value.ensures.found known.in_ok-value.field-0 known.in_ok-value.is)
+      (sym known.len-2.ensures.value ∙ known.if-len-ne0.is) in
+    let ended : key ≡ [] = empty_bytes key (sym known.len-3.ensures.value ∙ known.if-len-eq0-2.is) in
+    let answer : held value ≡ seen known.if-len-eq0-then-len-eq0.value =
+      elim known.if-len-eq0-then-len-eq0.branch [
+          inl way ↦
+            ap held (empty_bytes value (sym known.len-then-len-eq0.ensures.value ∙ way.if-len-eq0-then-len-eq0.is))
+            ∙ sym (ap seen way.value-is)
+        | inr way ↦
+            held_some value (λ none_there.
+              way.if-len-eq0-then-len-eq0.is (known.len-then-len-eq0.ensures.value ∙ none_there))
+            ∙ sym (ap seen way.value-is)
+      ] in
+    subst (Leads (sequence known.args.items.now) key)
+      (ap (visit (branch now.0 value)) ended ∙ ap stop answer
+        ∙ some-injective (stop (seen known.if-len-eq0-then-len-eq0.value)) it is) leads
+
+pub step-wide-returns-clause-found {𝓁} : needs.step-wide-returns-clause-found-goal {𝓁}
+step-wide-returns-clause-found known it is =
+    let now = known.loop-i.invariant in
+    let key = known.args.path.now in
+    let value = known.in_ok-value.field-0.0.now in
+    let leads = branch_leads known.args.items.now known.loop-i.rest.now value known.in_ok-value.field-0.1.now key now.0
+      (omega only (now.1, now.3, known.loop-i-test.is)) now.2 now.4
+      (known.string-value.ensures.found known.in_ok-value.field-0 known.in_ok-value.is)
+      (sym known.len-2.ensures.value ∙ known.if-len-ne0.is) in
+    let nibble = known.if-len-eq0.wanted in
+    let key_is : key ≡ nibble ∷ drop 1 key = elim known.if-len-eq0.branch [
+        inl way ↦ absurd (known.if-len-eq0-2.is (known.len-3.ensures.value ∙ sym known.len.ensures.value ∙ way.if-len-eq0.is))
+      | inr way ↦
+          first_rest key nibble (way.element-path.is ∙ ap some (sym way.wanted.is ∙ sym way.wanted-is))
+    ] in
+    let to : visit (branch now.0 value) key ≡ to_link (seen known.loop-i.chosen) (drop 1 key) =
+      ap (visit (branch now.0 value)) key_is ∙ ap (λ it. to_link it (drop 1 key)) (sym now.5) in
+    subst (Leads (sequence known.args.items.now) key)
+      (to ∙ elim known.match-chosen.branch [
+          inl way ↦
+            let rest : way.index.result.now ≡ drop 1 key = grind only (with_elements, way.index.ensures.value) in
+            ap (λ it. to_link (seen it) (drop 1 key)) way.in-Some.is
+            ∙ ap (λ it. go way.in-Some.field-0.now it) (sym rest)
+            ∙ some-injective (go way.in-Some.field-0.now way.index.result.now) it (sym way.value-is ∙ is)
+        | inr way ↦
+            ap (λ it. to_link (seen it) (drop 1 key)) way.in-None.is
+            ∙ some-injective (stop none) it (sym way.value-is ∙ is)
+      ]) leads
+
+-- ---- Any node
+
+pub step-step-returns-in_err-items-clause-missing {𝓁} : needs.step-step-returns-in_err-items-clause-missing-goal {𝓁}
+step-step-returns-in_err-items-clause-missing known _ node valid is =
+    elim (is_list node) [
+        inl blank ↦
+          let one : known.args.encoded.now ≡ 0x80 ∷ [] = is ∙ blank in
+          elim known.not-then-len-eq1.branch [
+              inl way ↦ way.if-len-eq1.is (known.len.ensures.value ∙ ap length one)
+            | inr way ↦
+                way.if-encoded-eq128.is
+                  (some-injective way.element-encoded.value 0x80 (sym way.element-encoded.is ∙ ap (λ it. get_elem? it 0) one))
+          ]
+      | inr list ↦
+          known.list-items.ensures.missing known.in_err-items.is list.0 []
+            (is ∙ list.1 ∙ sym (append-nil (sequence list.0)))
+    ]
+
+pub step-step-returns-then-len-ne0-clause-missing {𝓁} : needs.step-step-returns-then-len-ne0-clause-missing-goal {𝓁}
+step-step-returns-then-len-ne0-clause-missing known _ node valid is =
+    elim (is_list node) [
+        inl blank ↦
+          let one : known.args.encoded.now ≡ 0x80 ∷ [] = is ∙ blank in
+          elim known.not-then-len-eq1.branch [
+              inl way ↦ way.if-len-eq1.is (known.len.ensures.value ∙ ap length one)
+            | inr way ↦
+                way.if-encoded-eq128.is
+                  (some-injective way.element-encoded.value 0x80 (sym way.element-encoded.is ∙ ap (λ it. get_elem? it 0) one))
+          ]
+      | inr list ↦
+          let end = known.list-items.ensures.only known.in_ok-items.field-0 known.in_ok-items.is list.0 []
+            (is ∙ list.1 ∙ sym (append-nil (sequence list.0))) in
+          known.if-len-ne0.is (known.len-2.ensures.value ∙ ap length end.1)
+    ]

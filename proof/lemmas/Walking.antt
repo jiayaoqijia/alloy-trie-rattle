@@ -1,0 +1,244 @@
+-- Copyright 2026 The alloy-trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What a node shows, once it is known where the key leads in it
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.keccak.specs use keccak256
+from Rattle.keccak.specs.Lemmas.Digest use length-keccak256
+from Rattle.proof.specs use
+    Link, Links, Node, Proves, Shows, Step, Valid, begins, branch, empty, ends, extension, go, hashed, held, inside, joined, leaf, same,
+    stop, to_link, visit, written
+from Rattle.proof.specs.Lemmas.Binding use go_same, stop_or_go, stop_same
+from Rattle.proof.specs.Lemmas.Parsing use string_same, written_unique
+from Rattle.proof.specs.Lemmas.Trees use string_hash
+from Rattle.rlp.specs use header, sequence, shortest, string
+from Rattle.rlp.specs.Lemmas.Unique use form
+from Rattle.word.specs use byte_length
+from Rattle.trie.specs use compact
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, length, length-append
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+node_same : (a b : Node) (encoded : List ℕ) → length encoded < 2 ^ 64 → Valid a → Valid b → encoded ≡ written a
+  → encoded ≡ written b → a ≡ b
+node_same a b encoded small one two is_a is_b =
+    written_unique a b one two (subst (λ it. length it < 2 ^ 64) is_a small) (sym is_a ∙ is_b)
+
+-- Where the key leads in the node with these bytes
+abbrev pub Leads : (encoded path : List ℕ) (step : Step) → Type 0
+Leads encoded path step = (node : Node) × Valid node × (encoded ≡ written node) × (visit node path ≡ step)
+
+leads_same : (encoded path : List ℕ) (one two : Step) → length encoded < 2 ^ 64 → Leads encoded path one
+  → Leads encoded path two → one ≡ two
+leads_same encoded path _ _ small a b =
+    sym a.3 ∙ ap (λ it. visit it path) (node_same a.0 b.0 encoded small a.1 b.1 a.2 b.2) ∙ b.3
+
+pub shows_node : {below : List (List ℕ)} {encoded path : List ℕ} {answer : Option (List ℕ)}
+  → Shows below encoded path answer → (node : Node) × Valid node × (encoded ≡ written node)
+shows_node (ends node valid is _ _) = (node , valid , is)
+shows_node (inside node _ _ valid is _ _ _) = (node , valid , is)
+shows_node (hashed node _ _ _ _ valid is _ _ _ _ _) = (node , valid , is)
+
+pub shows_stop : {below : List (List ℕ)} {encoded path : List ℕ} {answer : Option (List ℕ)} (other : Option (List ℕ))
+  → length encoded < 2 ^ 64 → Leads encoded path (stop other) → Shows below encoded path answer
+  → (below ≡ []) × (answer ≡ other)
+shows_stop {encoded = encoded} {path = path} {answer = answer} other small leads (ends node valid is met none_below) =
+    ( none_below , stop_same answer other
+      (leads_same encoded path (stop answer) (stop other) small (node , valid , is , met) leads) )
+shows_stop {encoded = encoded} {path = path} other small leads (inside node link rest valid is met _ _) =
+    absurd (stop_or_go other link rest
+      (leads_same encoded path (stop other) (go link rest) small leads (node , valid , is , met)))
+shows_stop {encoded = encoded} {path = path} other small leads (hashed node link rest _ _ valid is met _ _ _ _) =
+    absurd (stop_or_go other link rest
+      (leads_same encoded path (stop other) (go link rest) small leads (node , valid , is , met)))
+
+-- It goes on in the next one of these nodes.
+abbrev pub Next : (below : List (List ℕ)) (link rest : List ℕ) (answer : Option (List ℕ)) → Type 0
+Next [] _ _ _ = ⊥
+Next (next ∷ more) link rest answer = (32 ≤ length next) × (link ≡ string (keccak256 next)) × Shows more next rest answer
+
+pub shows_go : {below : List (List ℕ)} {encoded path : List ℕ} {answer : Option (List ℕ)} (link rest : List ℕ)
+  → length encoded < 2 ^ 64 → Leads encoded path (go link rest) → Shows below encoded path answer
+  → ((length link < 32) × Shows below link rest answer) ⊎ Next below link rest answer
+shows_go {encoded = encoded} {path = path} {answer = answer} link rest small leads (ends node valid is met _) =
+    absurd (stop_or_go answer link rest
+      (leads_same encoded path (stop answer) (go link rest) small (node , valid , is , met) leads))
+shows_go {below} {encoded = encoded} {path = path} {answer = answer} link rest small leads
+    (inside node other after valid is met short later) =
+    let both = go_same other link after rest
+      (leads_same encoded path (go other after) (go link rest) small (node , valid , is , met) leads) in
+    inl ( subst (λ it. length it < 32) both.0 short
+        , subst (λ it. Shows below it rest answer) both.0 (subst (λ it. Shows below other it answer) both.1 later) )
+shows_go {below} {encoded = encoded} {path = path} {answer = answer} link rest small leads
+    (hashed node other after next more valid is met below_is long link_is later) =
+    let both = go_same other link after rest
+      (leads_same encoded path (go other after) (go link rest) small (node , valid , is , met) leads) in
+    inr (subst (λ it. Next it link rest answer) (sym below_is)
+      (long , sym both.0 ∙ link_is , subst (λ it. Shows more next it answer) both.1 later))
+
+pub go_inside : {below : List (List ℕ)} {encoded path : List ℕ} {answer : Option (List ℕ)} (link rest : List ℕ)
+  → Leads encoded path (go link rest) → length link < 32 → Shows below link rest answer → Shows below encoded path answer
+go_inside link rest leads short later = inside leads.0 link rest leads.1 leads.2 leads.3 short later
+
+pub go_hashed : {encoded path : List ℕ} {answer : Option (List ℕ)} (link rest next : List ℕ) (more : List (List ℕ))
+  → Leads encoded path (go link rest) → 32 ≤ length next → link ≡ string (keccak256 next)
+  → Shows more next rest answer → Shows (next ∷ more) encoded path answer
+go_hashed link rest next more leads long is later =
+    hashed leads.0 link rest next more leads.1 leads.2 leads.3 refl long is later
+
+pub stop_here : {encoded path : List ℕ} (answer : Option (List ℕ)) → Leads encoded path (stop answer)
+  → Shows [] encoded path answer
+stop_here _ leads = ends leads.0 leads.1 leads.2 leads.3 refl
+
+-- ---- Links
+
+among_links : (links : List (List ℕ)) (n : ℕ) (link : List ℕ) → Links links → get_elem? links n ≡ some link
+  → Link link × (length link ≤ length (joined links))
+among_links [] zero _ _ found = absurd (cc found)
+among_links [] (suc _) _ _ found = absurd (cc found)
+among_links (first ∷ rest) zero link each found =
+    let is : first ≡ link = some-injective first link found in
+    (subst Link is each.0 , omega only (ap length is, length-append first (joined rest)))
+among_links (first ∷ rest) (suc n) link each found =
+    let later = among_links rest n link each.1 found in
+    (later.0 , omega only (later.1, length-append first (joined rest)))
+
+-- A list is longer than what stands in it.
+in_sequence : (front link back : List ℕ) (encoded items : List ℕ) → items ≡ front ++ (link ++ back) → encoded ≡ sequence items
+  → length link < length encoded
+in_sequence front link back encoded items is whole =
+    let one : length encoded ≡ length (header 0xc0 (length items)) + length items =
+      ap length whole ∙ length-append (header 0xc0 (length items)) items in
+    let two : length items ≡ length front + length (link ++ back) = ap length is ∙ length-append front (link ++ back) in
+    omega only (one, two, length-append link back, some_header (length items))
+  where
+    some_header : (size : ℕ) → 0 < length (header 0xc0 size)
+    some_header size = both (ltb size 0x38)
+      where
+        both : (is : Bool) → 0 < length (cond is [ 0xc0 + size ] ((0xc0 + 0x37 + byte_length size) ∷ shortest size))
+        both true = omega only
+        both false = omega only
+
+abbrev Down : (encoded link : List ℕ) → Type 0
+Down encoded link = Link link × (length link < length encoded)
+
+in_extension : (encoded path part inner link rest : List ℕ) → Link inner
+  → encoded ≡ sequence (string (compact part false) ++ inner) → (is : Bool)
+  → cond is (go inner (drop (length part) path)) (stop none) ≡ go link rest → Down encoded link
+in_extension encoded path part inner link rest valid is true met =
+    let same_link = (go_same inner link (drop (length part) path) rest met).0 in
+    let items = string (compact part false) ++ inner in
+    ( subst Link same_link valid
+    , subst (λ it. length it < length encoded) same_link
+        (in_sequence (string (compact part false)) inner [] encoded items
+          (ap (λ it. string (compact part false) ++ it) (sym (append-nil inner))) is) )
+in_extension _ _ _ _ link rest _ _ false met = absurd (stop_or_go none link rest met)
+
+in_branch : (encoded after value : List ℕ) (links : List (List ℕ)) (nibble : ℕ) (link rest : List ℕ) → Links links
+  → encoded ≡ sequence (joined links ++ string value) → (it : Option (List ℕ)) → get_elem? links nibble ≡ it
+  → to_link it after ≡ go link rest → Down encoded link
+in_branch _ _ _ _ _ link rest _ _ none _ met = absurd (stop_or_go none link rest met)
+in_branch encoded after value links nibble link rest valid is (some inner) at met =
+    let same_link = (go_same inner link after rest met).0 in
+    let there = among_links links nibble inner valid at in
+    ( subst Link same_link there.0
+    , omega only (there.1, ap length same_link,
+        in_sequence [] (joined links) (string value) encoded (joined links ++ string value) refl is) )
+
+-- A node goes on only in a link that it has, which is shorter than the node.
+pub goes_on : (encoded path link rest : List ℕ) → Leads encoded path (go link rest) → Down encoded link
+goes_on encoded path link rest leads = by_node leads.0 path leads.1 leads.2 leads.3
+  where
+    by_node : (node : Node) (path : List ℕ) → Valid node → encoded ≡ written node → visit node path ≡ go link rest
+      → Down encoded link
+    by_node empty _ _ _ met = absurd (stop_or_go none link rest met)
+    by_node (leaf tail value) path _ _ met = absurd (stop_or_go (cond (same tail path) (some value) none) link rest met)
+    by_node (extension part inner) path valid is met =
+      in_extension encoded path part inner link rest valid.2 is (begins part path) met
+    by_node (branch links value) [] _ _ met = absurd (stop_or_go (held value) link rest met)
+    by_node (branch links value) (nibble ∷ after) valid is met =
+      in_branch encoded after value links nibble link rest valid.1 is (get_elem? links nibble) refl met
+
+-- The hash in a long link
+pub link_hash : (link : List ℕ) → Link link → 32 ≤ length link
+  → (hash : List ℕ) × (length hash ≡ 32) × (link ≡ string hash) × (drop 1 link ≡ hash)
+link_hash link (inl blank) long = absurd (omega only (ap length blank, long))
+link_hash link (inr (inr items)) long = absurd (omega only (items.1, long))
+link_hash link (inr (inl hash)) _ =
+    elim (form hash.0) [
+        inl one ↦ absurd (omega only (ap length one.2, hash.1))
+      | inr long ↦
+          ( hash.0 , hash.1 , hash.2
+          , ap (drop 1) (hash.2 ∙ long ∙ ap (λ n. header 0x80 n ++ hash.0) hash.1) )
+    ]
+
+pub hash_tail : (hash : List ℕ) → length hash ≡ 32 → drop 1 (string hash) ≡ hash
+hash_tail hash size = elim (form hash) [
+      inl one ↦ absurd (omega only (ap length one.2, size))
+    | inr long ↦ ap (drop 1) (long ∙ ap (λ n. header 0x80 n ++ hash) size)
+  ]
+
+-- ---- The walk down a proof
+
+-- What the whole proof shows about the key is what the nodes from `used` on show about the rest of the key in `node`.
+abbrev pub Walk : (proof : List (List ℕ)) (root key : List ℕ) (used : ℕ) (node path : List ℕ) → Type 0
+Walk proof root key used node path =
+  (1 ≤ used) × (used ≤ length proof)
+  × ((answer : Option (List ℕ)) → Proves proof root key answer → Shows (drop used proof) node path answer)
+  × ((answer : Option (List ℕ)) → Shows (drop used proof) node path answer → Proves proof root key answer)
+
+pub nothing_left : (proof : List (List ℕ)) (used : ℕ) → length proof ≤ used → drop used proof ≡ []
+nothing_left [] zero _ = refl
+nothing_left [] (suc _) _ = refl
+nothing_left (_ ∷ _) zero few = absurd (omega only (few))
+nothing_left (_ ∷ proof) (suc used) few = nothing_left proof used (omega only (few))
+
+pub used_all : (proof : List (List ℕ)) (used : ℕ) → drop used proof ≡ [] → length proof ≤ used
+used_all [] _ _ = omega only
+used_all (_ ∷ _) zero none_left = absurd (omega only (ap length none_left))
+used_all (_ ∷ proof) (suc used) none_left = omega only (used_all proof used none_left)
+
+pub walk_starts : (proof : List (List ℕ)) (root key first : List ℕ) → proof ≡ first ∷ drop 1 proof
+  → root ≡ keccak256 first → Walk proof root key 1 first key
+walk_starts [] _ _ _ is _ = absurd (omega only (ap length is))
+walk_starts (node ∷ below) root key first is hashes =
+    let same_first : node ≡ first = ap (λ it. get_or it 0 first) is in
+    ( omega only , omega only
+    , λ answer proves. subst (λ it. Shows below it key answer) same_first proves.1
+    , λ answer shows. (hashes ∙ ap keccak256 (sym same_first) , subst (λ it. Shows below it key answer) (sym same_first) shows) )
+
+pub walk_inside : (proof : List (List ℕ)) (root key : List ℕ) (used : ℕ) (node path link rest : List ℕ)
+  → length node < 2 ^ 64 → Walk proof root key used node path → Leads node path (go link rest) → length link < 32
+  → Walk proof root key used link rest
+walk_inside proof root key used node path link rest small walk leads short =
+    ( walk.0 , walk.1
+    , λ answer proves. elim (shows_go link rest small leads (walk.2 answer proves)) [
+          inl found ↦ found.1
+        | inr hashed_one ↦ absurd (long_next (drop used proof) answer hashed_one)
+      ]
+    , λ answer shows. walk.3 answer (go_inside link rest leads short shows) )
+  where
+    long_next : (below : List (List ℕ)) (answer : Option (List ℕ)) → Next below link rest answer → ⊥
+    long_next [] _ found = found
+    long_next (next ∷ _) _ found =
+      omega only (short, ap length found.1, string_hash (keccak256 next) (length-keccak256 next))
+
+pub walk_next : (proof : List (List ℕ)) (root key : List ℕ) (used : ℕ) (node path link rest next : List ℕ)
+  → length node < 2 ^ 64 → Walk proof root key used node path → Leads node path (go link rest) → used < length proof
+  → drop used proof ≡ next ∷ drop (used + 1) proof → 32 ≤ length next → link ≡ string (keccak256 next)
+  → Walk proof root key (used + 1) next rest
+walk_next proof root key used node path link rest next small walk leads some_left left long is =
+    ( omega only (walk.0) , omega only (some_left)
+    , λ answer proves.
+        elim (shows_go link rest small leads (subst (λ it. Shows it node path answer) left (walk.2 answer proves))) [
+            inl short ↦ absurd (omega only (short.0, ap length is, string_hash (keccak256 next) (length-keccak256 next)))
+          | inr found ↦ found.2
+        ]
+    , λ answer shows.
+        walk.3 answer (subst (λ it. Shows it node path answer) (sym left)
+          (go_hashed link rest next (drop (used + 1) proof) leads long is shows)) )

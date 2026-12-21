@@ -1,0 +1,278 @@
+-- Copyright 2026 The alloy-trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the bytes of a node say about it
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.keccak.specs.Lemmas.Digest use length-keccak256
+from Rattle.proof.specs use
+    Link, Links, Nibbles, Node, Short, Step, Valid, Wide, begins, branch, empty, extension, go, joined, leaf, same, stop,
+    to_link, visit, written
+from Rattle.proof.specs.Lemmas.Parsing use
+    Item, compact_unique, item_apart, joined_append, link_item, opened, opened_compact, string_or_sequence, string_same
+from Rattle.rlp.specs use header, sequence, string
+from Rattle.rlp.specs.Lemmas.Headers use header_is
+from Rattle.rlp.specs.Lemmas.Unique use sequence_only, string_only
+from Rattle.trie.specs use compact, nibbles, pairs, shared
+from Rattle.word.specs.Lemmas.Bytes use AreBytes, bytes-head, bytes-tail
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, length, length-append, length-drop, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Paths in a leaf or an extension
+
+pub pairs_nibbles : (bytes : List ℕ) → AreBytes bytes → pairs (nibbles bytes) ≡ bytes
+pairs_nibbles [] _ = refl
+pairs_nibbles (byte ∷ rest) each =
+    let whole : (byte / 16 * 16 + byte % 16) % 256 ≡ byte = omega only (bytes-head byte rest each) in
+    ap₂ (λ a b. a ∷ b) whole (pairs_nibbles rest (bytes-tail byte rest each))
+
+pub nibbles_small : (bytes : List ℕ) → AreBytes bytes → Nibbles (nibbles bytes)
+nibbles_small [] _ = tt
+nibbles_small (byte ∷ rest) each = (omega only (bytes-head byte rest each) , (omega only , nibbles_small rest (bytes-tail byte rest each)))
+
+pub nibbles_even : (bytes : List ℕ) → length (nibbles bytes) % 2 ≡ 0
+nibbles_even [] = refl
+nibbles_even (_ ∷ rest) = omega only (nibbles_even rest)
+
+-- The first byte of a path's bytes
+pub compact_first : (path : List ℕ) (is_leaf : Bool) → Nibbles path
+  → (first : ℕ) × (rest : List ℕ) × (compact path is_leaf ≡ first ∷ rest) × (first < 0x40)
+    × ((first / 16 % 2 ≡ 1) ⊎ (first % 16 ≡ 0))
+compact_first [] true _ = (0x20 , [] , refl , omega , inr refl)
+compact_first [] false _ = (0 , [] , refl , omega , inr refl)
+compact_first (x ∷ rest) is_leaf each =
+    let cases : (length (x ∷ rest) % 2 ≡ 1) ⊎ (length (x ∷ rest) % 2 ≡ 0) = omega in
+    elim cases [
+        inl odd ↦
+          let shape : compact (x ∷ rest) is_leaf ≡ ((cond is_leaf 0x20 0 + 0x10 + x) % 256) ∷ pairs rest = grind only (odd) in
+          let flag = flags is_leaf in
+          ( (cond is_leaf 0x20 0 + 0x10 + x) % 256 , pairs rest , shape , flag.0 , inl flag.1 )
+      | inr even ↦
+          let shape : compact (x ∷ rest) is_leaf ≡ cond is_leaf 0x20 0 ∷ pairs (x ∷ rest) = grind only (even) in
+          let flag = evens is_leaf in
+          ( cond is_leaf 0x20 0 , pairs (x ∷ rest) , shape , flag.0 , inr flag.1 )
+    ]
+  where
+    flags : (is_leaf : Bool) → ((cond is_leaf 0x20 0 + 0x10 + x) % 256 < 0x40)
+      × ((cond is_leaf 0x20 0 + 0x10 + x) % 256 / 16 % 2 ≡ 1)
+    flags true = (omega only (each.0) , omega only (each.0))
+    flags false = (omega only (each.0) , omega only (each.0))
+    evens : (is_leaf : Bool) → (cond is_leaf 0x20 0 < 0x40) × (cond is_leaf 0x20 0 % 16 ≡ 0)
+    evens true = (omega , refl)
+    evens false = (omega , refl)
+
+pub odd_bytes : (first : ℕ) (rest : List ℕ) → AreBytes rest → first < 0x40 → first / 16 % 2 ≡ 1
+  → (first ∷ rest ≡ compact ((first % 16) ∷ nibbles rest) (eqb (first / 32) 1)) × Nibbles ((first % 16) ∷ nibbles rest)
+odd_bytes first rest each small odd =
+    ( by_flag (eqb (first / 32) 1) refl , (omega only , nibbles_small rest each) )
+  where
+    count : length ((first % 16) ∷ nibbles rest) % 2 ≡ 1
+    count = omega only (nibbles_even rest)
+    by_flag : (is : Bool) → eqb (first / 32) 1 ≡ is → first ∷ rest ≡ compact ((first % 16) ∷ nibbles rest) is
+    by_flag true is =
+      let top : first / 32 ≡ 1 = grind only (is) in
+      let byte : first ≡ (0x20 + 0x10 + first % 16) % 256 = omega only (top, small, odd) in
+      ap₂ (λ a b. a ∷ b) byte (sym (pairs_nibbles rest each)) ∙ sym (grind only (count))
+    by_flag false is =
+      let top : ¬ (first / 32 ≡ 1) = grind only (is) in
+      let byte : first ≡ (0 + 0x10 + first % 16) % 256 = omega only (top, small, odd) in
+      ap₂ (λ a b. a ∷ b) byte (sym (pairs_nibbles rest each)) ∙ sym (grind only (count))
+
+pub even_bytes : (first : ℕ) (rest : List ℕ) → AreBytes rest → first < 0x40 → first % 16 ≡ 0 → ¬ (first / 16 % 2 ≡ 1)
+  → (first ∷ rest ≡ compact (nibbles rest) (eqb (first / 32) 1)) × Nibbles (nibbles rest)
+even_bytes first rest each small low even = ( by_flag (eqb (first / 32) 1) refl , nibbles_small rest each )
+  where
+    count : length (nibbles rest) % 2 ≡ 0
+    count = nibbles_even rest
+    by_flag : (is : Bool) → eqb (first / 32) 1 ≡ is → first ∷ rest ≡ compact (nibbles rest) is
+    by_flag true is =
+      let top : first / 32 ≡ 1 = grind only (is) in
+      let byte : first ≡ 0x20 = omega only (top, small, low, even) in
+      ap₂ (λ a b. a ∷ b) byte (sym (pairs_nibbles rest each)) ∙ sym (grind only (count))
+    by_flag false is =
+      let top : ¬ (first / 32 ≡ 1) = grind only (is) in
+      let byte : first ≡ 0 = omega only (top, small, low, even) in
+      ap₂ (λ a b. a ∷ b) byte (sym (pairs_nibbles rest each)) ∙ sym (grind only (count))
+
+-- ---- Comparing with the key
+
+pub shared_most : (a b : List ℕ) → (shared a b ≤ length a) × (shared a b ≤ length b)
+shared_most [] _ = (omega only , omega only)
+shared_most (_ ∷ _) [] = (omega only , omega only)
+shared_most (x ∷ a) (y ∷ b) = both (eqb x y) (shared_most a b)
+  where
+    both : (is : Bool) → (shared a b ≤ length a) × (shared a b ≤ length b)
+      → (cond is (suc (shared a b)) 0 ≤ suc (length a)) × (cond is (suc (shared a b)) 0 ≤ suc (length b))
+    both true rest = (omega only (rest.0) , omega only (rest.1))
+    both false _ = (omega only , omega only)
+
+pub begins_shared : (part path : List ℕ) → begins part path ≡ eqb (shared part path) (length part)
+begins_shared [] _ = refl
+begins_shared (_ ∷ _) [] = sym (grind only)
+begins_shared (x ∷ part) (y ∷ path) = both (eqb x y) (begins_shared part path)
+  where
+    both : (is : Bool) → begins part path ≡ eqb (shared part path) (length part)
+      → (is && begins part path) ≡ eqb (cond is (suc (shared part path)) 0) (suc (length part))
+    both true rest = grind only (rest)
+    both false _ = sym (grind only)
+
+pub same_shared : (a b : List ℕ) → same a b ≡ eqb (shared a b) (length a) && eqb (length a) (length b)
+same_shared [] [] = refl
+same_shared [] (_ ∷ _) = sym (grind only)
+same_shared (_ ∷ _) [] = sym (grind only)
+same_shared (x ∷ a) (y ∷ b) = both (eqb x y) (same_shared a b)
+  where
+    both : (is : Bool) → same a b ≡ eqb (shared a b) (length a) && eqb (length a) (length b)
+      → (is && same a b)
+        ≡ eqb (cond is (suc (shared a b)) 0) (suc (length a)) && eqb (suc (length a)) (suc (length b))
+    both true rest = grind only (rest)
+    both false _ = sym (grind only)
+
+-- ---- Links
+
+pub split_front : (front back input : List ℕ) (n : ℕ) → input ≡ front ++ back → n ≡ length input - length back
+  → (take n input ≡ front) × (drop n input ≡ back)
+split_front front back input n whole count =
+    let size : n ≡ length front = omega only (count, ap length whole, length-append front back) in
+    ( ap (take n) whole ∙ ap (λ k. take k (front ++ back)) size ∙ front_of front
+    , ap (drop n) whole ∙ ap (λ k. drop k (front ++ back)) size ∙ back_of front )
+  where
+    front_of : (front : List ℕ) → take (length front) (front ++ back) ≡ front
+    front_of [] = refl
+    front_of (x ∷ rest) = ap (λ it. x ∷ it) (front_of rest)
+    back_of : (front : List ℕ) → drop (length front) (front ++ back) ≡ back
+    back_of [] = refl
+    back_of (_ ∷ rest) = back_of rest
+
+-- A string that is a link is empty or has 32 bytes.
+pub link_string : (bytes rest link more input : List ℕ) → length input < 2 ^ 64 → input ≡ string bytes ++ rest
+  → Link link → input ≡ link ++ more → (length bytes ≡ 0) ⊎ (length bytes ≡ 32)
+link_string bytes rest link more input limit one (inl blank) two =
+    inl (ap length (string_only bytes [] rest more input limit one (two ∙ ap (λ it. it ++ more) blank)).0)
+link_string bytes rest link more input limit one (inr (inl hash)) two =
+    inr (ap length (string_only bytes hash.0 rest more input limit one (two ∙ ap (λ it. it ++ more) hash.2)).0 ∙ hash.1)
+link_string bytes rest link more input limit one (inr (inr items)) two =
+    absurd (string_or_sequence bytes items.0 rest more input limit one (two ∙ ap (λ it. it ++ more) items.2))
+
+-- If the input doesn't begin with a string, then a link there is a list.
+pub link_list : (link more input : List ℕ) → ((bytes rest : List ℕ) → ¬ (input ≡ string bytes ++ rest))
+  → Link link → input ≡ link ++ more
+  → (items : List ℕ) × (length link < 32) × (link ≡ sequence items) × (input ≡ sequence items ++ more)
+link_list link more input no_string (inl is) two = absurd (no_string [] more (two ∙ ap (λ it. it ++ more) is))
+link_list link more input no_string (inr (inl hash)) two = absurd (no_string hash.0 more (two ∙ ap (λ it. it ++ more) hash.2))
+link_list link more input no_string (inr (inr items)) two =
+    (items.0 , items.1 , items.2 , two ∙ ap (λ it. it ++ more) items.2)
+
+pub empty_bytes : (bytes : List ℕ) → length bytes ≡ 0 → bytes ≡ []
+empty_bytes [] _ = refl
+empty_bytes (_ ∷ _) size = absurd (omega only (size))
+
+-- ---- The links of a branch, one after the other
+
+pub links_more : (before links : List (List ℕ)) (rest last : List ℕ) → length (joined before ++ rest) < 2 ^ 64
+  → Links before → Links links → length before ≤ length links → joined before ++ rest ≡ joined links ++ last
+  → (more : List (List ℕ)) × (links ≡ before ++ more) × (rest ≡ joined more ++ last) × Links more
+links_more [] links _ _ _ _ each _ both = (links , refl , both , each)
+links_more (_ ∷ _) [] _ _ _ _ _ fewer _ = absurd (omega only (fewer))
+links_more (x ∷ before) (y ∷ links) rest last limit one two fewer both =
+    let left : (x ++ joined before) ++ rest ≡ x ++ (joined before ++ rest) = append_assoc x (joined before) rest in
+    let right : (y ++ joined links) ++ last ≡ y ++ (joined links ++ last) = append_assoc y (joined links) last in
+    let first = item_apart x y (joined before ++ rest) (joined links ++ last)
+      (omega only (limit, ap length left)) (link_item x one.0) (link_item y two.0) (sym left ∙ both ∙ right) in
+    let others = links_more before links rest last
+      (omega only (limit, ap length left, length-append x (joined before ++ rest))) one.1 two.1 (omega only (fewer))
+      first.1 in
+    (others.0 , ap₂ (λ a b. a ∷ b) (sym first.0) others.1 , others.2 , others.3)
+
+-- ---- A leaf or an extension
+
+some_header : (size : ℕ) → size < 2 ^ 63 → length (header 0xc0 size) ≤ 9
+some_header size small = elim (header_is 0xc0 size (omega only (small))) [
+      inl a ↦ omega only (ap length a.1)
+    | inr a ↦ omega only (ap length a.6, a.4)
+  ]
+
+pub sequence_inside : (a b : List ℕ) → length a < 2 ^ 63 → sequence a ≡ sequence b → a ≡ b
+sequence_inside a b small both =
+    let size : length (sequence a) < 2 ^ 64 =
+      omega only (some_header (length a) small, small, length-append (header 0xc0 (length a)) a) in
+    (sequence_only a b [] [] (sequence a) size (sym (append-nil (sequence a)))
+      (both ∙ sym (append-nil (sequence b)))).0
+
+-- What comes after the path
+abbrev pub Second : (is_leaf : Bool) (path second : List ℕ) → Type 0
+Second true _ second = (value : List ℕ) × (second ≡ string value)
+Second false path second = (0 < length path) × Link second
+
+abbrev pub Shape : (items : List ℕ) → Type 0
+Shape items = (path second : List ℕ) × (is_leaf : Bool) × Nibbles path × (items ≡ string (compact path is_leaf) ++ second)
+  × Second is_leaf path second
+
+pub short_shape : (items : List ℕ) (node : Node) → length items < 2 ^ 63 → Valid node → Short node
+  → sequence items ≡ written node → Shape items
+short_shape _ empty _ _ short _ = absurd short
+short_shape _ (branch _ _) _ _ short _ = absurd short
+short_shape items (leaf tail value) small valid _ is =
+    (tail , string value , true , valid , sequence_inside items (string (compact tail true) ++ string value) small is
+      , (value , refl))
+short_shape items (extension part link) small valid _ is =
+    (part , link , false , valid.0 , sequence_inside items (string (compact part false) ++ link) small is
+      , (valid.1 , valid.2))
+
+-- The path has been read, so the rest is known to follow it.
+pub after_path : (items compacted rest path : List ℕ) (is_leaf : Bool)
+  → ((bytes more : List ℕ) → items ≡ string bytes ++ more → (compacted ≡ bytes) × (rest ≡ more))
+  → compacted ≡ compact path is_leaf → Nibbles path → Shape items → Second is_leaf path rest
+after_path items compacted rest path is_leaf only is nibbles_are shape =
+    let split = only (compact shape.0 shape.2) shape.1 shape.4 in
+    let both = compact_unique shape.0 path shape.2 is_leaf shape.3 nibbles_are (sym split.0 ∙ is) in
+    subst (λ it. Second is_leaf path it) (sym split.1)
+      (subst (λ it. Second it path shape.1) both.1 (subst (λ it. Second shape.2 it shape.1) both.0 shape.5))
+
+-- ---- A branch
+
+pub wide_shape : (items : List ℕ) (node : Node) → length items < 2 ^ 63 → Valid node → Wide node
+  → sequence items ≡ written node
+  → (links : List (List ℕ)) × (value : List ℕ) × (length links ≡ 16) × Links links × (items ≡ joined links ++ string value)
+wide_shape _ empty _ _ wide _ = absurd wide
+wide_shape _ (leaf _ _) _ _ wide _ = absurd wide
+wide_shape _ (extension _ _) _ _ wide _ = absurd wide
+wide_shape items (branch links value) small valid _ is =
+    (links , value , valid.0 , valid.1 , sequence_inside items (joined links ++ string value) small is)
+
+-- What is left of a branch after some of its links
+pub wide_left : (items : List ℕ) (node : Node) (before : List (List ℕ)) (rest : List ℕ) → length items < 2 ^ 63
+  → Valid node → Wide node → sequence items ≡ written node → Links before → length before ≤ 16
+  → items ≡ joined before ++ rest
+  → (more : List (List ℕ)) × (value : List ℕ) × (length before + length more ≡ 16) × Links more
+    × (rest ≡ joined more ++ string value)
+wide_left items node before rest small valid wide is links few whole =
+    let shape = wide_shape items node small valid wide is in
+    let left = links_more before shape.0 rest (string shape.1) (omega only (small, ap length whole)) links shape.3
+      (omega only (few, shape.2)) (sym whole ∙ shape.4) in
+    ( left.0 , shape.1 , omega only (shape.2, ap length left.1, length-append before left.0) , left.3 , left.2 )
+
+pub no_more : (before more : List (List ℕ)) → 16 ≤ length before → length before + length more ≡ 16 → more ≡ []
+no_more _ [] _ _ = refl
+no_more _ (_ ∷ _) many count = absurd (omega only (many, count))
+
+pub joined_one : (before : List (List ℕ)) (link rest input : List ℕ) → input ≡ link ++ rest
+  → joined before ++ input ≡ joined (before ++ link ∷ []) ++ rest
+joined_one before link rest input is =
+    ap (λ it. joined before ++ it) is
+    ∙ sym (append_assoc (joined before) link rest)
+    ∙ ap (λ it. (joined before ++ it) ++ rest) (sym (append-nil link))
+    ∙ ap (λ it. it ++ rest) (sym (joined_append before (link ∷ [])))
+
+-- ---- Any node
+
+pub is_list : (node : Node) → (written node ≡ 0x80 ∷ []) ⊎ ((items : List ℕ) × (written node ≡ sequence items))
+is_list empty = inl refl
+is_list (leaf tail value) = inr (string (compact tail true) ++ string value , refl)
+is_list (extension part link) = inr (string (compact part false) ++ link , refl)
+is_list (branch links value) = inr (joined links ++ string value , refl)

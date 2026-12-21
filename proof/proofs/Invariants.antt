@@ -1,0 +1,28 @@
+-- Copyright 2026 The alloy-trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.proof.crate.given use step-wide-given, verify-proven_value-given
+from Rattle.proof.specs use Links, joined, seen
+from Rattle.proof.specs.Lemmas.Walking use Walk
+from native.List use drop, get_elem?, length
+from std.List use List, ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub step-wide {𝓁} : step-wide-given {𝓁, _}
+step-wide = record {
+  loop-i = λ now.
+    (before : List (List ℕ)) × (length before ≡ now.i) × Links before × (now.i ≤ 16)
+    × (now.args.items.now ≡ joined before ++ now.rest.now) × (seen now.chosen ≡ get_elem? before now.wanted);
+  loop-i-measure = λ now. 16 - now.i;
+}
+
+-- What the proof shows is what the rest of it shows about the current node.
+abbrev pub verify-proven_value {𝓁} : verify-proven_value-given {𝓁, _}
+verify-proven_value = record {
+  walk = λ now. Walk now.args.proof.now now.args.root.now now.args.key.now now.used now.node.now now.path.now;
+  walk-measure = λ now. length now.node + length (joined (drop now.used now.args.proof));
+}

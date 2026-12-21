@@ -1,0 +1,105 @@
+// Copyright 2026 The alloy-trie-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Checks a proof from the root down.
+
+use keccak::keccak256;
+
+ghost { from Rattle.trie.specs use Entry, root as root_of };
+
+use crate::step::{step, Step};
+
+/// Why a proof is refused
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ProofError {
+    /// The first node, or an empty trie if there is none, doesn't have the hash that the root should have.
+    RootMismatch,
+    /// These bytes aren't a node of a trie.
+    InvalidNode,
+    /// The key goes on in a node that the proof doesn't have.
+    MissingNode,
+    /// The next node isn't the one that the key goes on in.
+    WrongNode,
+    /// There are more nodes than the key goes through.
+    UnusedNodes,
+    /// The proof holds, but for another value.
+    ValueMismatch,
+}
+
+/// The value that these nodes prove for this key, or `None` if they prove that it has none. The nodes start at the root
+/// and go down. The key is in nibbles, which are numbers below 16.
+pub fn proven_value<'a>(root: &[u8; 32], key: &[u8], proof: &'a [Vec<u8>]) -> Result<Option<&'a [u8]>, ProofError>
+    ensures proves {
+        (answer : _) → result ≡ Ok answer → specs.Proves proof.now root.now key.now (specs.seen answer)
+    }
+    ensures only {
+        (answer : _) → result ≡ Ok answer → (other : Option (List ℕ)) → specs.Proves proof.now root.now key.now other →
+        other ≡ specs.seen answer
+    }
+    ensures refused {
+        (why : _) → result ≡ Err why → (other : Option (List ℕ)) → ¬ specs.Proves proof.now root.now key.now other
+    }
+{
+    if proof.len() == 0 {
+        if keccak256(&[0x80]) != *root {
+            return Err(ProofError::RootMismatch);
+        }
+        return Ok(None);
+    }
+    if keccak256(&proof[0]) != *root {
+        return Err(ProofError::RootMismatch);
+    }
+    let mut node: &[u8] = &proof[0];
+    let mut path = key;
+    let mut used = 1usize;
+    'walk: loop {
+        match step(node, path) {
+            None => return Err(ProofError::InvalidNode),
+            Some(Step::Stop(answer)) => {
+                if used != proof.len() {
+                    return Err(ProofError::UnusedNodes);
+                }
+                return Ok(answer);
+            }
+            Some(Step::Go(link, rest)) => {
+                if link.len() < 32 {
+                    // The link is the node itself.
+                    node = link;
+                } else {
+                    if used == proof.len() {
+                        return Err(ProofError::MissingNode);
+                    }
+                    let next: &[u8] = &proof[used];
+                    if next.len() < 32 || link[1..] != keccak256(next)[..] {
+                        return Err(ProofError::WrongNode);
+                    }
+                    node = next;
+                    used += 1;
+                }
+                path = rest;
+            }
+        }
+    }
+}
+
+/// Checks that the trie with this root has this value for this key, or none if `expected` is `None`. The nodes of the
+/// proof start at the root and go down. The key is in nibbles, which are numbers below 16.
+pub fn verify_proof(root: &[u8; 32], key: &[u8], expected: Option<&[u8]>, proof: &[Vec<u8>]) -> Result<(), ProofError>
+    ensures accepted { result ≡ Ok tt → specs.Proves proof.now root.now key.now (specs.seen expected) }
+    ensures refused { (why : _) → result ≡ Err why → ¬ specs.Proves proof.now root.now key.now (specs.seen expected) }
+    ensures sound {
+        result ≡ Ok tt → (entries : List Entry) → specs.Entries entries → root.now ≡ root_of entries →
+        (specs.seen expected ≡ specs.find key.now entries) ⊎ specs.Collision (specs.read proof.now)
+    }
+{
+    let found = proven_value(root, key, proof)?;
+    let is_same = match (found, expected) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    };
+    if !is_same {
+        return Err(ProofError::ValueMismatch);
+    }
+    Ok(())
+}

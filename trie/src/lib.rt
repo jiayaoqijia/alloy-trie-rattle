@@ -7,4 +7,4 @@ mod paths;
 mod tests;
 
 pub use nodes::{ordered_root, root, Entry};
-pub use paths::nibbles;
+pub use paths::{compact, nibbles, shared};

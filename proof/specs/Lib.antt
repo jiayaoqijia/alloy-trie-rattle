@@ -8,6 +8,7 @@ pub mod Laws
 pub mod Lemmas
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleOwnership.References use RefValue
 from Rattle.keccak.specs use keccak256
 from Rattle.rlp.specs use sequence, string
 from Rattle.trie.specs use Entry, compact
@@ -59,6 +60,19 @@ Valid empty = Unit
 Valid (leaf tail _) = Nibbles tail
 Valid (extension part link) = Nibbles part × (0 < length part) × Link link
 Valid (branch links _) = (length links ≡ 16) × Links links
+
+-- The two kinds of lists: of 2 parts and of 17
+abbrev pub Short : Node → Type 0
+Short empty = ⊥
+Short (leaf _ _) = Unit
+Short (extension _ _) = Unit
+Short (branch _ _) = ⊥
+
+abbrev pub Wide : Node → Type 0
+Wide empty = ⊥
+Wide (leaf _ _) = ⊥
+Wide (extension _ _) = ⊥
+Wide (branch _ _) = Unit
 
 -- ---- Following a key through one node
 
@@ -124,6 +138,11 @@ From_root (first ∷ below) root key answer = (root ≡ keccak256 first) × Show
 -- These nodes, from the root down, prove the answer for a key.
 abbrev pub Proves : (nodes : List (List ℕ)) (root key : List ℕ) (answer : Option (List ℕ)) → Type 0
 Proves nodes root key answer = From_root (read nodes) root key answer
+
+-- What a reference to some bytes, or none, shows
+abbrev pub seen : Option (RefValue (List ℕ)) → Option (List ℕ)
+seen none = none
+seen (some bytes) = some bytes.now
 
 -- ---- The answer that a trie should have
 

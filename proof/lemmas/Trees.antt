@@ -120,13 +120,13 @@ top_valid (tip _ _) sound = sound
 top_valid (stem part inner) sound = (sound.0 , sound.1 , link_child inner sound.2)
 top_valid (fork inner _) sound = links_valid inner sound 16
 
-at_end : (a : List (List ℕ)) (x : List ℕ) (n : ℕ) → n ≡ length a → get_elem? (a ++ x ∷ []) n ≡ some x
+pub at_end : (a : List (List ℕ)) (x : List ℕ) (n : ℕ) → n ≡ length a → get_elem? (a ++ x ∷ []) n ≡ some x
 at_end [] _ zero _ = refl
 at_end [] _ (suc _) is = absurd (omega only (is))
 at_end (_ ∷ _) _ zero is = absurd (omega only (is))
 at_end (_ ∷ a) x (suc n) is = at_end a x n (omega only (is))
 
-at_before : (a : List (List ℕ)) (x : List ℕ) (n : ℕ) → n < length a → get_elem? (a ++ x ∷ []) n ≡ get_elem? a n
+pub at_before : (a : List (List ℕ)) (x : List ℕ) (n : ℕ) → n < length a → get_elem? (a ++ x ∷ []) n ≡ get_elem? a n
 at_before [] _ _ is = absurd (omega only (is))
 at_before (_ ∷ _) _ zero _ = refl
 at_before (_ ∷ a) x (suc n) is = at_before a x n (omega only (is))
