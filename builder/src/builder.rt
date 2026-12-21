@@ -12,6 +12,12 @@ ghost { from Rattle.builder.specs.Builds use Builds };
 ghost { from Rattle.builder.specs.Lemmas.Frames use Parts, insert, joined_links, nibble_at };
 ghost { from Rattle.trie.specs use Entry, root as root_of, shared as shared_of };
 
+/// The root of a trie without entries: the hash of 0x80
+pub const EMPTY_ROOT_HASH: [u8; 32] = [
+    0x56, 0xe8, 0x1f, 0x17, 0x1b, 0xcc, 0x55, 0xa6, 0xff, 0x83, 0x45, 0xe6, 0x92, 0xc0, 0xf8, 0x6e, 0x5b, 0x48, 0xe0, 0x1b,
+    0x99, 0x6c, 0xad, 0xc0, 0x01, 0x62, 0x2f, 0xb5, 0xe3, 0x63, 0xb4, 0x21,
+];
+
 /// Takes the entries of a trie in the order of their keys, and gives their root.
 #[derive(Drop)]
 pub struct HashBuilder {
@@ -163,7 +169,7 @@ impl HashBuilder {
         ensures { (entries : List Entry) → Builds self.now entries → result ≡ root_of entries }
     {
         if !self.started {
-            return keccak256(&[0x80]);
+            return EMPTY_ROOT_HASH;
         }
         keccak256(&node_from(&self.key, &self.value, 0, &close(&self.key, &self.value, &self.frames, 0)))
     }

@@ -11,4 +11,4 @@
 mod builder;
 mod nodes;
 
-pub use builder::{AddError, HashBuilder};
+pub use builder::{AddError, HashBuilder, EMPTY_ROOT_HASH};

@@ -20,7 +20,7 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
 from Rattle.keccak.specs use keccak256
 from Rattle.trie.specs use Entry, longest, node, root, shared
 from native.Bool use eqb, ltb
-from native.List use drop, elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length, lengths, take
+from native.List use drop, elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length, lengths, replicate, take
 from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
@@ -431,6 +431,26 @@ builder-impl-HashBuilder-add_leaf-returns-clause-added known _ entries builds =
     ( subst (λ (b : Builder). Builds b (entries ++ record { path = next; value = more } ∷ [])) (sym self_is) whole.0
     , small , whole.1 )
 
+-- The root of a trie without entries, as `EMPTY_ROOT_HASH` has it. The checker computes the hash.
+empty_root : root []
+    ≡ [ 0x56, 0xe8, 0x1f, 0x17, 0x1b, 0xcc, 0x55, 0xa6, 0xff, 0x83, 0x45, 0xe6, 0x92, 0xc0, 0xf8, 0x6e,
+        0x5b, 0x48, 0xe0, 0x1b, 0x99, 0x6c, 0xad, 0xc0, 0x01, 0x62, 0x2f, 0xb5, 0xe3, 0x63, 0xb4, 0x21 ]
+unfolding replicate
+empty_root = refl
+
+pub builder-impl-HashBuilder-root-returns-then-not-started {𝓁} :
+  needs.builder-impl-HashBuilder-root-returns-then-not-started-goal {𝓁}
+builder-impl-HashBuilder-root-returns-then-not-started known entries builds =
+    let it = known.fields_of-self in
+    let was : Holds it.started
+        (record { started = it.started; key = it.key; value = it.value; frames = it.frames }) entries =
+      subst (λ (b : Builder). Builds b entries) it.is builds in
+    let none_yet : entries ≡ [] =
+      subst (λ is. Holds is
+        (record { started = it.started; key = it.key; value = it.value; frames = it.frames }) entries)
+        known.if-not-started.is was in
+    sym (ap root none_yet ∙ empty_root)
+
 pub builder-impl-HashBuilder-root-returns {𝓁} : needs.builder-impl-HashBuilder-root-returns-goal {𝓁}
 builder-impl-HashBuilder-root-returns known entries builds =
     let it = known.fields_of-self in
@@ -454,5 +474,5 @@ builder-impl-HashBuilder-root-returns known entries builds =
     let sealed_is : known.deref-6.result.now ≡ seal it.key it.value it.frames 0 =
       same ∙ known.node_from.ensures.value ∙ ap₂ (λ a b. node_of a b 0 known.close.result) key_1 value_1
       ∙ ap (node_of it.key it.value 0) below in
-    known.keccak256-2.ensures.value ∙ ap keccak256 sealed_is
+    known.keccak256.ensures.value ∙ ap keccak256 sealed_is
     ∙ sym (holds_root it.key it.value it.frames entries known.invariant_of-self.small holds)
