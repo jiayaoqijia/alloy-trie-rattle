@@ -1,5 +1,6 @@
 pub mod Binding
 pub mod Lookup
+pub mod Making
 pub mod Parsing
 pub mod Reading
 pub mod Trees

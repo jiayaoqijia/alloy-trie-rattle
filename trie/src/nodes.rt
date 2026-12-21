@@ -20,7 +20,7 @@ impl Model for Entry {
 }
 
 /// How many nibbles all the keys have in common from `level` on
-fn prefix(entries: &[Entry], level: usize) -> usize
+pub fn prefix(entries: &[Entry], level: usize) -> usize
     ensures { result ≡ specs.prefix entries.now level }
 {
     if entries.len() == 0 {
@@ -38,7 +38,7 @@ fn prefix(entries: &[Entry], level: usize) -> usize
 }
 
 /// The entries whose keys go on with this nibble at `level`
-fn under(entries: &[Entry], level: usize, nibble: u8) -> Vec<Entry>
+pub fn under(entries: &[Entry], level: usize, nibble: u8) -> Vec<Entry>
     ensures { result ≡ specs.under level nibble entries.now }
 {
     let mut kept = Vec::new();
@@ -77,7 +77,7 @@ fn put_child(out: &mut Vec<u8>, encoded: &[u8])
 }
 
 /// The encoding of the node for these entries, whose keys are the same up to `level`. EELS: patricialize
-fn node(entries: &[Entry], level: usize, fuel: usize) -> Vec<u8>
+pub fn node(entries: &[Entry], level: usize, fuel: usize) -> Vec<u8>
     ensures { result ≡ specs.node fuel entries.now level }
 {
     let mut out = Vec::new();
@@ -121,9 +121,9 @@ fn node(entries: &[Entry], level: usize, fuel: usize) -> Vec<u8>
     out
 }
 
-/// The root of the trie with these entries. Their keys have to differ. EELS: root
-pub fn root(entries: &[Entry]) -> [u8; 32]
-    ensures { result ≡ specs.root entries.now }
+/// How long the longest key is
+pub fn longest(entries: &[Entry]) -> usize
+    ensures { result ≡ specs.longest entries.now 0 }
 {
     let mut longest = 0;
     for entry in entries {
@@ -131,7 +131,14 @@ pub fn root(entries: &[Entry]) -> [u8; 32]
             longest = entry.path.len();
         }
     }
-    keccak256(&node(entries, 0, longest))
+    longest
+}
+
+/// The root of the trie with these entries. Their keys have to differ. EELS: root
+pub fn root(entries: &[Entry]) -> [u8; 32]
+    ensures { result ≡ specs.root entries.now }
+{
+    keccak256(&node(entries, 0, longest(entries)))
 }
 
 /// The root of the trie whose keys are the encodings of 0, 1, 2 and so on, as for a block's transactions,

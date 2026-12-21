@@ -15,7 +15,7 @@ from Rattle.rlp.specs.Lemmas.Headers use header_is
 from Rattle.rlp.specs.Lemmas.Unique use sequence_only, string_only
 from Rattle.trie.specs use compact, nibbles, pairs, shared
 from Rattle.word.specs.Lemmas.Bytes use AreBytes, bytes-head, bytes-tail
-from native.Bool use eqb, ltb
+from native.Bool use eqb, leb, ltb
 from native.List use drop, get_elem?, get_or, length, length-append, length-drop, take
 from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
@@ -276,3 +276,14 @@ is_list empty = inl refl
 is_list (leaf tail value) = inr (string (compact tail true) ++ string value , refl)
 is_list (extension part link) = inr (string (compact part false) ++ link , refl)
 is_list (branch links value) = inr (joined links ++ string value , refl)
+
+pub shared_part : (n : ℕ) (a b : List ℕ) → n ≤ length a → begins (take n a) b ≡ leb n (shared a b)
+shared_part zero _ _ _ = sym (grind only)
+shared_part (suc _) [] _ few = absurd (omega only (few))
+shared_part (suc n) (_ ∷ _) [] _ = sym (grind only)
+shared_part (suc n) (x ∷ a) (y ∷ b) few = both (eqb x y) (shared_part n a b (omega only (few)))
+  where
+    both : (is : Bool) → begins (take n a) b ≡ leb n (shared a b)
+      → (is && begins (take n a) b) ≡ leb (suc n) (cond is (suc (shared a b)) 0)
+    both true rest = grind only (rest)
+    both false _ = sym (grind only)

@@ -5,12 +5,18 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from RattleOwnership.References use MutValue, RefValue
 from Rattle.proof.crate.given use step-wide-given, verify-proven_value-given
 from Rattle.proof.specs use Links, joined, seen
 from Rattle.proof.specs.Lemmas.Walking use Walk
+from Rattle.trie.specs use Entry
 from native.List use drop, get_elem?, length
 from std.List use List, ◌++◌
 from std.Path use ◌≡◌
+
+abbrev pub make-descend-size : RefValue (List Entry) → (level : ℕ) (key : RefValue (List ℕ)) (fuel : ℕ)
+  → MutValue (List (List ℕ)) → ℕ
+make-descend-size _ _ _ fuel _ = fuel
 
 abbrev pub step-wide {𝓁} : step-wide-given {𝓁, _}
 step-wide = record {

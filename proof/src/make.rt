@@ -1,0 +1,55 @@
+// Copyright 2026 The alloy-trie-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Makes a proof from all the entries of a trie.
+
+use trie::{longest, node, prefix, shared, under, Entry};
+
+ghost { from Rattle.trie.specs use Entry, root as root_of };
+ghost { from Rattle.proof.specs.Lemmas.Making use way };
+ghost { from Rattle.proof.specs.Lemmas.Binding use listed };
+
+/// Adds this node, unless it is so short that the node above it has all of it.
+fn put(nodes: &mut Vec<Vec<u8>>, encoded: Vec<u8>)
+    ensures { nodes.new ≡ nodes.old ++ listed encoded }
+{
+    if encoded.len() >= 32 {
+        nodes.push(encoded);
+    }
+}
+
+/// Adds the nodes that the key goes through below the one for these entries, whose keys are the same up to `level`.
+fn descend(entries: &[Entry], level: usize, key: &[u8], fuel: usize, nodes: &mut Vec<Vec<u8>>)
+    ensures { nodes.new ≡ nodes.old ++ way fuel entries.now level key.now }
+{
+    if entries.len() < 2 || fuel == 0 {
+        return;
+    }
+    let same = prefix(entries, level);
+    if same > 0 {
+        if shared(&entries[0].path, key, level) >= same {
+            put(nodes, node(entries, level + same, fuel - 1));
+            descend(entries, level + same, key, fuel - 1, nodes);
+        }
+        return;
+    }
+    if level < key.len() && key[level] < 16 {
+        let part = under(entries, level, key[level]);
+        put(nodes, node(&part, level + 1, fuel - 1));
+        descend(&part, level + 1, key, fuel - 1, nodes);
+    }
+}
+
+/// The nodes that prove what this key has in the trie of these entries, from the root down: its value, or that it has
+/// none. Both keys are in nibbles, which are numbers below 16. The entries' keys have to differ.
+pub fn prove(entries: &[Entry], key: &[u8]) -> Vec<Vec<u8>>
+    ensures {
+        specs.Entries entries.now → specs.Proves result (root_of entries.now) key.now (specs.find key.now entries.now)
+    }
+{
+    let fuel = longest(entries);
+    let mut nodes = Vec::new();
+    nodes.push(node(entries, 0, fuel));
+    descend(entries, 0, key, fuel, &mut nodes);
+    nodes
+}

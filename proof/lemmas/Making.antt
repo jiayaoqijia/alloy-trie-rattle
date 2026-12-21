@@ -1,0 +1,186 @@
+-- Copyright 2026 The alloy-trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The nodes on the way of a key, found from the entries as the code does it
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.proof.specs use begins
+from Rattle.proof.specs.Lemmas.Binding use listed, trace
+from Rattle.proof.specs.Lemmas.Reading use shared_part
+from Rattle.trie.specs use Entry, ended, longest, node, prefix, shared, under
+from Rattle.trie.specs.Lemmas.Nodes use prefix_fits
+from Rattle.trie.specs.Lemmas.Tree use
+    Reach, Tree, after, bare, build, bytes, cut, cut_cut, cut_zero, fork, node_tree, prefix_cut, prefix_reach, reach_under,
+    reach_zero, stem, stuck, tip, under_after
+from native.Bool use eqb, leb, ltb
+from native.List use drop, drop-drop, get_elem?, get_or, length, length-drop, length-take_of_le, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some, some-injective
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub way : (fuel : ℕ) → List Entry → (level : ℕ) (key : List ℕ) → List (List ℕ)
+way _ [] _ _ = []
+way _ (_ ∷ []) _ _ = []
+way zero (_ ∷ _ ∷ _) _ _ = []
+way (suc fuel) (first ∷ second ∷ rest) level key =
+  cond (ltb 0 (prefix (first ∷ second ∷ rest) level))
+    (cond (begins (take (prefix (first ∷ second ∷ rest) level) (drop level first.path)) (drop level key))
+      (listed (node fuel (first ∷ second ∷ rest) (level + prefix (first ∷ second ∷ rest) level))
+        ++ way fuel (first ∷ second ∷ rest) (level + prefix (first ∷ second ∷ rest) level) key) [])
+    (cond (ltb level (length key) && ltb (get_or key level 0) 16)
+      (listed (node fuel (under level (get_or key level 0) (first ∷ second ∷ rest)) (suc level))
+        ++ way fuel (under level (get_or key level 0) (first ∷ second ∷ rest)) (suc level) key) [])
+
+trace_fork : (inner : ℕ → Tree) (value : List ℕ) (level : ℕ) (key : List ℕ)
+  → trace (fork inner value) (drop level key)
+    ≡ cond (ltb level (length key) && ltb (get_or key level 0) 16)
+        (listed (bytes (inner (get_or key level 0))) ++ trace (inner (get_or key level 0)) (drop (suc level) key)) []
+trace_fork _ _ zero [] = refl
+trace_fork inner value (suc level) [] =
+    ap (λ is. cond (is && true) (listed (bytes (inner 0)) ++ trace (inner 0) []) []) (no_nibble level)
+  where
+    no_nibble : (n : ℕ) → false ≡ ltb (suc n) 0
+    no_nibble n = grind
+trace_fork inner value zero (x ∷ key) =
+    ap (λ is. cond (is && ltb x 16) (listed (bytes (inner x)) ++ trace (inner x) key) []) (some_nibble (length key))
+  where
+    some_nibble : (n : ℕ) → true ≡ ltb 0 (suc n)
+    some_nibble n = grind
+trace_fork inner value (suc level) (x ∷ key) =
+    trace_fork inner value level key
+    ∙ ap (λ is. cond (is && ltb (get_or key level 0) 16)
+        (listed (bytes (inner (get_or key level 0))) ++ trace (inner (get_or key level 0)) (drop (suc level) key)) [])
+      (deeper level (length key))
+  where
+    deeper : (m n : ℕ) → ltb m n ≡ ltb (suc m) (suc n)
+    deeper m n = grind
+
+either : (is : Bool) {a b : List (List ℕ)} (s f : Tree) (path : List ℕ) → a ≡ trace s path → b ≡ trace f path
+  → cond is a b ≡ trace (cond is s f) path
+either true _ _ _ one _ = one
+either false _ _ _ _ two = two
+
+pub way_trace : (fuel : ℕ) (entries : List Entry) (level : ℕ) (key : List ℕ) → Reach level entries
+  → way fuel entries level key ≡ trace (build fuel (cut level entries)) (drop level key)
+way_trace zero [] _ _ _ = refl
+way_trace (suc _) [] _ _ _ = refl
+way_trace zero (_ ∷ []) _ _ _ = refl
+way_trace (suc _) (_ ∷ []) _ _ _ = refl
+way_trace zero (_ ∷ _ ∷ _) _ _ _ = refl
+way_trace (suc fuel) (first ∷ second ∷ rest) level key reach =
+    let all : List Entry = first ∷ second ∷ rest in
+    let far = prefix all level in
+    let same_far : far ≡ prefix (cut level all) 0 = prefix_cut all level in
+    let below = prefix_reach level all reach in
+    let tree : Tree = build fuel (cut far (cut level all)) in
+    let shift : cut (level + far) all ≡ cut far (cut level all) = sym (cut_cut far level all) in
+    let node_is : node fuel all (level + far) ≡ bytes tree =
+      node_tree fuel all (level + far) below ∙ ap (λ it. bytes (build fuel it)) shift in
+    let rest_is : way fuel all (level + far) key ≡ trace tree (drop far (drop level key)) =
+      way_trace fuel (first ∷ second ∷ rest) (level + far) key below
+      ∙ ap₂ (λ (a : List Entry) (b : List ℕ). trace (build fuel a) b) shift
+          (sym (drop-drop far level key)) in
+    let part : List ℕ = take far (drop level first.path) in
+    let part_size : length part ≡ far =
+      length-take_of_le far (drop level first.path)
+        (omega only (prefix_fits all level {first = first} refl, length-drop level first.path)) in
+    let one : cond (begins part (drop level key))
+          (listed (node fuel all (level + far)) ++ way fuel all (level + far) key) []
+        ≡ trace (stem part tree) (drop level key) =
+      ap₂ (λ (a : List ℕ) (b : List (List ℕ)). cond (begins part (drop level key)) (listed a ++ b) []) node_is
+        (rest_is ∙ ap (λ m. trace tree (drop m (drop level key))) (sym part_size)) in
+    let n = get_or key level 0 in
+    let inner : ℕ → Tree = λ nibble. build fuel (after nibble (cut level all)) in
+    let two : cond (ltb level (length key) && ltb n 16)
+          (listed (node fuel (under level n all) (suc level)) ++ way fuel (under level n all) (suc level) key) []
+        ≡ trace (fork inner (ended 0 (cut level all) [])) (drop level key) =
+      ap₂ (λ (a : List ℕ) (b : List (List ℕ)). cond (ltb level (length key) && ltb n 16) (listed a ++ b) [])
+        (node_tree fuel (under level n all) (suc level) (reach_under level n all)
+          ∙ ap (λ it. bytes (build fuel it)) (under_after level n all))
+        (way_trace fuel (under level n (first ∷ second ∷ rest)) (suc level) key (reach_under level n all)
+          ∙ ap (λ it. trace (build fuel it) (drop (suc level) key)) (under_after level n all))
+      ∙ sym (trace_fork inner (ended 0 (cut level all) []) level key) in
+    either (ltb 0 far) (stem part tree) (fork inner (ended 0 (cut level all) [])) (drop level key) one two
+    ∙ ap (λ m. trace (cond (ltb 0 m)
+        (stem (take m (drop level first.path)) (build fuel (cut m (cut level all))))
+        (fork inner (ended 0 (cut level all) []))) (drop level key)) same_far
+
+-- ---- One step of the way, as the code takes it
+
+pub way_ends : (fuel : ℕ) (entries : List Entry) (level : ℕ) (key : List ℕ) → (length entries < 2) ⊎ (fuel ≡ 0)
+  → way fuel entries level key ≡ []
+way_ends zero [] _ _ _ = refl
+way_ends (suc _) [] _ _ _ = refl
+way_ends zero (_ ∷ []) _ _ _ = refl
+way_ends (suc _) (_ ∷ []) _ _ _ = refl
+way_ends zero (_ ∷ _ ∷ _) _ _ _ = refl
+way_ends (suc _) (_ ∷ _ ∷ _) _ _ (inl few) = absurd (omega only (few))
+way_ends (suc _) (_ ∷ _ ∷ _) _ _ (inr blank) = absurd (omega only (blank))
+
+less : (fuel : ℕ) → fuel ≡ suc fuel - 1
+less fuel = omega
+
+pub way_stem : (fuel : ℕ) (entries : List Entry) (level : ℕ) (key : List ℕ) {first : Entry} → 2 ≤ length entries → ¬ (fuel ≡ 0)
+  → get_elem? entries 0 ≡ some first → 0 < prefix entries level
+  → way fuel entries level key
+    ≡ cond (leb (prefix entries level) (shared (drop level first.path) (drop level key)))
+        (listed (node (fuel - 1) entries (level + prefix entries level))
+          ++ way (fuel - 1) entries (level + prefix entries level) key) []
+way_stem zero _ _ _ _ some_fuel _ _ = absurd (some_fuel refl)
+way_stem (suc _) [] _ _ many _ _ _ = absurd (omega only (many))
+way_stem (suc _) (_ ∷ []) _ _ many _ _ _ = absurd (omega only (many))
+way_stem (suc fuel) (one ∷ second ∷ rest) level key {first} _ _ at far =
+    let all : List Entry = one ∷ second ∷ rest in
+    let same_first : one ≡ first = some-injective one first at in
+    let is : ltb 0 (prefix all level) ≡ true = grind only (far) in
+    let fits : prefix all level ≤ length (drop level one.path) =
+      omega only (prefix_fits all level {first = one} refl, length-drop level one.path) in
+    ap (λ it. cond it
+        (cond (begins (take (prefix all level) (drop level one.path)) (drop level key))
+          (listed (node fuel all (level + prefix all level)) ++ way fuel all (level + prefix all level) key) [])
+        (cond (ltb level (length key) && ltb (get_or key level 0) 16)
+          (listed (node fuel (under level (get_or key level 0) all) (suc level))
+            ++ way fuel (under level (get_or key level 0) all) (suc level) key) [])) is
+    ∙ ap (λ it. cond it (listed (node fuel all (level + prefix all level)) ++ way fuel all (level + prefix all level) key) [])
+        (shared_part (prefix all level) (drop level one.path) (drop level key) fits
+          ∙ ap (λ (it : Entry). leb (prefix all level) (shared (drop level it.path) (drop level key))) same_first)
+    ∙ ap (λ f. cond (leb (prefix all level) (shared (drop level first.path) (drop level key)))
+        (listed (node f all (level + prefix all level)) ++ way f all (level + prefix all level) key) []) (less fuel)
+
+pub way_fork : (fuel : ℕ) (entries : List Entry) (level : ℕ) (key : List ℕ) → 2 ≤ length entries → ¬ (fuel ≡ 0)
+  → prefix entries level ≡ 0
+  → way fuel entries level key
+    ≡ cond (ltb level (length key) && ltb (get_or key level 0) 16)
+        (listed (node (fuel - 1) (under level (get_or key level 0) entries) (level + 1))
+          ++ way (fuel - 1) (under level (get_or key level 0) entries) (level + 1) key) []
+way_fork zero _ _ _ _ some_fuel _ = absurd (some_fuel refl)
+way_fork (suc _) [] _ _ many _ _ = absurd (omega only (many))
+way_fork (suc _) (_ ∷ []) _ _ many _ _ = absurd (omega only (many))
+way_fork (suc fuel) (one ∷ second ∷ rest) level key _ _ none_shared =
+    let all : List Entry = one ∷ second ∷ rest in
+    let is : ltb 0 (prefix all level) ≡ false = grind only (none_shared) in
+    let next : suc level ≡ level + 1 = omega in
+    ap (λ it. cond it
+        (cond (begins (take (prefix all level) (drop level one.path)) (drop level key))
+          (listed (node fuel all (level + prefix all level)) ++ way fuel all (level + prefix all level) key) [])
+        (cond (ltb level (length key) && ltb (get_or key level 0) 16)
+          (listed (node fuel (under level (get_or key level 0) all) (suc level))
+            ++ way fuel (under level (get_or key level 0) all) (suc level) key) [])) is
+    ∙ ap (λ n. cond (ltb level (length key) && ltb (get_or key level 0) 16)
+        (listed (node fuel (under level (get_or key level 0) all) n)
+          ++ way fuel (under level (get_or key level 0) all) n key) []) next
+    ∙ ap (λ f. cond (ltb level (length key) && ltb (get_or key level 0) 16)
+        (listed (node f (under level (get_or key level 0) all) (level + 1))
+          ++ way f (under level (get_or key level 0) all) (level + 1) key) []) (less fuel)
+
+-- The whole proof
+pub way_whole : (entries : List Entry) (key : List ℕ)
+  → node (longest entries 0) entries 0 ∷ way (longest entries 0) entries 0 key
+    ≡ bytes (build (longest entries 0) entries) ∷ trace (build (longest entries 0) entries) key
+way_whole entries key =
+    let fuel = longest entries 0 in
+    ap₂ (λ (a : List ℕ) (b : List (List ℕ)). a ∷ b)
+      (node_tree fuel entries 0 (reach_zero entries) ∙ ap (λ it. bytes (build fuel it)) (cut_zero entries))
+      (way_trace fuel entries 0 key (reach_zero entries) ∙ ap (λ it. trace (build fuel it) key) (cut_zero entries))

@@ -4,7 +4,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌≤◌
 from RattleOwnership.References use RefValue
 from Rattle.trie.crate.given use
-    nodes-ended-given, nodes-node-given, nodes-ordered_root-given, nodes-prefix-given, nodes-root-given,
+    nodes-ended-given, nodes-longest-given, nodes-node-given, nodes-ordered_root-given, nodes-prefix-given,
     nodes-under-given, paths-compact-given, paths-nibbles-given, paths-shared-given
 from Rattle.trie.specs use
     Entry, child, compact, each, ended, indexed, least, longest, nibbles, node, pairs, shared, under
@@ -64,8 +64,8 @@ nodes-node = record {
   loop-nibble-measure = λ now. 16 - now.nibble;
 }
 
-abbrev pub nodes-root {𝓁} : nodes-root-given {𝓁, _}
-nodes-root = record {
+abbrev pub nodes-longest {𝓁} : nodes-longest-given {𝓁, _}
+nodes-longest = record {
   loop-entry = λ now. longest now.entry-iterator now.longest ≡ longest now.entries.now 0;
 }
 

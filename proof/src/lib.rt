@@ -6,7 +6,9 @@
 #![targets("x86_64-linux")]
 #![total]
 
+mod make;
 mod step;
 mod verify;
 
+pub use make::prove;
 pub use verify::{proven_value, verify_proof, ProofError};

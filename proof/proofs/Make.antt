@@ -1,0 +1,87 @@
+-- Copyright 2026 The alloy-trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod Make ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use with_elements
+use Rattle.proof.crate.needs as needs
+from Rattle.proof.specs use Proves, find
+from Rattle.proof.specs.Laws use complete, path_nodes
+from Rattle.proof.specs.Lemmas.Binding use listed
+from Rattle.proof.specs.Lemmas.Making use way, way_ends, way_stem, way_whole
+from Rattle.trie.specs use Entry, longest, node, prefix, root, shared
+from Rattle.trie.specs.Lemmas.Nodes use prefix_fits
+from native.Bool use leb
+from native.List use drop, elements, get_elem?, length, lengths
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub make-descend-overflow_add-level {𝓁} : needs.make-descend-overflow_add-level-goal {𝓁}
+make-descend-overflow_add-level known =
+    let first = known.element-entries.value in
+    let path : known.deref.result.now ≡ first.path =
+      grind only (with_elements, known.deref.ensures.value, ap (λ (it : Entry). it.path) known.fields_of-entries.is) in
+    omega only (prefix_fits known.args.entries.now known.args.level known.element-entries.is, ap length path,
+      known.prefix-same.ensures.value, known.if-same-gt0.is, known.deref.range-length)
+
+pub make-descend-overflow_add-level-then-shared-same {𝓁} : needs.make-descend-overflow_add-level-then-shared-same-goal {𝓁}
+make-descend-overflow_add-level-then-shared-same known =
+    let first = known.element-entries.value in
+    let path : known.deref.result.now ≡ first.path =
+      grind only (with_elements, known.deref.ensures.value, ap (λ (it : Entry). it.path) known.fields_of-entries.is) in
+    omega only (prefix_fits known.args.entries.now known.args.level known.element-entries.is, ap length path,
+      known.prefix-same.ensures.value, known.if-same-gt0.is, known.deref.range-length)
+
+pub make-descend-returns-then-same-gt0 {𝓁} : needs.make-descend-returns-then-same-gt0-goal {𝓁}
+make-descend-returns-then-same-gt0 known =
+    let entries = known.args.entries.now in
+    let level = known.args.level in
+    let key = known.args.key.now in
+    let old = known.args.nodes.old in
+    let first = known.element-entries.value in
+    let far = prefix entries level in
+    let far_is : known.prefix-same.result ≡ far = known.prefix-same.ensures.value in
+    let path : known.deref.result.now ≡ first.path =
+      grind only (with_elements, known.deref.ensures.value, ap (λ (it : Entry). it.path) known.fields_of-entries.is) in
+    let here : List (List ℕ) =
+      listed (node (known.args.fuel - 1) entries (level + far)) ++ way (known.args.fuel - 1) entries (level + far) key in
+    let step : way known.args.fuel entries level key ≡ cond (leb far (shared (drop level first.path) (drop level key))) here [] =
+      way_stem known.args.fuel entries level key (omega only (known.if-len-lt2.is, known.len.ensures.value))
+        known.if-fuel-eq0.is known.element-entries.is (omega only (known.if-same-gt0.is, far_is)) in
+    let same : known.shared.result ≡ shared (drop level first.path) (drop level key) =
+      known.shared.ensures.value ∙ ap (λ it. shared (drop level it) (drop level key)) path in
+    elim known.if-shared-same.branch [
+        inl way_on ↦
+          let yes_ : leb far (shared (drop level first.path) (drop level key)) ≡ true =
+            grind only (way_on.if-shared-same.is, far_is, same) in
+          way_on.descend.ensures.value
+          ∙ ap₂ (λ (a : List (List ℕ)) (n : ℕ). a ++ way (known.args.fuel - 1) entries (level + n) key)
+              (way_on.put.ensures.value ∙ ap (λ it. old ++ listed it) way_on.node.ensures.value) far_is
+          ∙ ap (λ n. (old ++ listed (node (known.args.fuel - 1) entries (level + n)))
+              ++ way (known.args.fuel - 1) entries (level + far) key) far_is
+          ∙ append_assoc old (listed (node (known.args.fuel - 1) entries (level + far)))
+              (way (known.args.fuel - 1) entries (level + far) key)
+          ∙ ap (λ it. old ++ it) (sym (step ∙ ap (λ it. cond it here []) yes_))
+      | inr over ↦
+          let no_ : leb far (shared (drop level first.path) (drop level key)) ≡ false =
+            grind only (over.if-shared-same.is, far_is, same) in
+          over.end-nodes ∙ sym (append-nil old)
+          ∙ ap (λ it. old ++ it) (sym (step ∙ ap (λ it. cond it here []) no_))
+    ]
+
+pub make-prove-returns {𝓁} : needs.make-prove-returns-goal {𝓁}
+make-prove-returns known each =
+    let entries = known.args.entries.now in
+    let key = known.args.key.now in
+    let whole : known.borrow-descend.new ≡ node (longest entries 0) entries 0 ∷ way (longest entries 0) entries 0 key =
+      known.descend.ensures.value
+      ∙ ap₂ (λ (a : List (List ℕ)) (n : ℕ). a ++ way n entries 0 key)
+          (known.push.ensures.value ∙ ap₂ (λ (a : List (List ℕ)) (b : List ℕ). a ++ b ∷ []) known.new-nodes.ensures.value
+            (known.node.ensures.value ∙ ap (λ n. node n entries 0) known.longest-fuel.ensures.value))
+          known.longest-fuel.ensures.value in
+    subst (λ it. Proves it (root entries) key (find key entries)) (sym (whole ∙ way_whole entries key))
+      (complete entries key each)
