@@ -1,0 +1,74 @@
+// Copyright 2026 The alloy-trie-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Builds a small trie, proves what one key has in it, and checks that proof.
+
+#![targets("x86_64-linux")]
+
+use alloy_trie::{nibbles, proven_value, prove, root, verify_proof, Entry, HashBuilder, ProofError};
+
+ghost { from Rattle.proof.specs use Entries, find, seen };
+
+/// A proof that `prove` makes is accepted, for a key that is there and for one that isn't.
+#[total]
+pub fn made_and_checked(entries: &[Entry], key: &[u8], expected: Option<&[u8]>) -> Result<(), ProofError>
+    ensures { Entries entries.now → seen expected ≡ find key.now entries.now → result ≡ Ok tt }
+{
+    verify_proof(&root(entries), key, expected, &prove(entries, key))
+}
+
+/// The value of a key, found by way of a proof. It's the one that the entries have.
+#[total]
+pub fn there_and_back(entries: &[Entry], key: &[u8]) -> Result<Option<Vec<u8>>, ProofError>
+    ensures { Entries entries.now → result ≡ Ok (find key.now entries.now) }
+{
+    let nodes = prove(entries, key);
+    match proven_value(&root(entries), key, &nodes) {
+        Ok(Some(value)) => Ok(Some(value.to_vec())),
+        Ok(None) => Ok(None),
+        Err(why) => Err(why),
+    }
+}
+
+#[unconfined]
+fn show(what: &str, bytes: &[u8]) {
+    print!("{}: ", what);
+    for byte in bytes {
+        print!("{:02x}", byte);
+    }
+    println!();
+}
+
+#[unconfined]
+fn main() {
+    // The entries of one of Ethereum's own tests, in the order of their keys
+    let words = [("do", "verb"), ("dog", "puppy"), ("doge", "coin"), ("horse", "stallion")];
+    let mut entries = Vec::new();
+    let mut builder = HashBuilder::new();
+    for (key, value) in words {
+        let path = nibbles(key.as_bytes());
+        assert!(builder.add_leaf(&path, value.as_bytes()).is_ok());
+        entries.push(Entry { path, value: value.as_bytes().to_vec() });
+    }
+    let start = builder.root();
+    show("root", &start);
+    assert!(start == root(&entries));
+
+    // Whoever has the root can check one value without the other entries.
+    let dog = nibbles(b"dog");
+    let proof = prove(&entries, &dog);
+    for node in &proof {
+        show("node", node);
+    }
+    println!("dog is puppy: {}", verify_proof(&start, &dog, Some(b"puppy"), &proof).is_ok());
+    println!("dog is kitten: {}", verify_proof(&start, &dog, Some(b"kitten"), &proof).is_ok());
+
+    // It also works for a key that isn't there.
+    let cat = nibbles(b"cat");
+    println!("there is no cat: {}", verify_proof(&start, &cat, None, &prove(&entries, &cat)).is_ok());
+
+    // A proof without its last node is refused.
+    println!("a part of the proof: {}", verify_proof(&start, &dog, Some(b"puppy"), &proof[..proof.len() - 1]).is_ok());
+    assert!(made_and_checked(&entries, &dog, Some(b"puppy")).is_ok());
+    assert!(matches!(there_and_back(&entries, &dog), Ok(Some(value)) if value == b"puppy"));
+}

@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "example",
+    deps = [
+        "//alloy_trie",
+        "//proof",
+        "//trie",
+        "@rattle//library/std",
+    ],
+)
