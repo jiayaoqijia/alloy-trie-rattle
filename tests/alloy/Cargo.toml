@@ -1,0 +1,12 @@
+# Answers the cases with the Rust crate.
+[package]
+name = "alloy-answers"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+alloy-primitives = "=1.7.3"
+alloy-trie = "=0.9.9"
+nybbles = "=0.4.9"
