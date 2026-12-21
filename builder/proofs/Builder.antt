@@ -1,0 +1,458 @@
+-- Copyright 2026 The alloy-trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod Builder ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.builder.crate.needs as needs
+from Rattle.builder.specs use Builder, Frame, Later, Nested, Nibbles, before
+from Rattle.builder.specs.Builds use Builds, Holds
+from Rattle.builder.specs.Lemmas.Adding use
+    Reached, before_at, before_end, holds_first, holds_next, holds_root, insert_fresh, insert_here, insert_past,
+    later_last, nested_at, nested_from, nested_insert, no_frames
+from Rattle.builder.specs.Lemmas.Frames use
+    Parts, before_parts, child_frame, fresh, hang, insert, inserted, joined_links, nibble_at, node_of, seal, sealed,
+    value_frame
+from Rattle.builder.specs.Lemmas.Prefixes use blanks
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
+from Rattle.keccak.specs use keccak256
+from Rattle.trie.specs use Entry, longest, node, root, shared
+from native.Bool use eqb, ltb
+from native.List use drop, elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length, lengths, take
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some, some-injective
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The order of two keys
+
+pub builder-is_before-returns-then-a-b {𝓁} : needs.builder-is_before-returns-then-a-b-goal {𝓁}
+builder-is_before-returns-then-a-b known =
+    let i = known.loop-i.i in
+    let x = known.element-a.value in
+    let y = known.element-b.value in
+    let step = before_at known.args.a.now known.args.b.now i known.element-a.is known.element-b.is in
+    let other : eqb x y ≡ false = grind only (known.if-a-b.is) in
+    let last : (ltb x y || eqb x y && before (drop (i + 1) known.args.a.now) (drop (i + 1) known.args.b.now)) ≡ ltb x y =
+      grind only (other) in
+    sym (known.loop-i.invariant.2 ∙ step ∙ last)
+
+pub builder-is_before-loop-i-preserved {𝓁} : needs.builder-is_before-loop-i-preserved-goal {𝓁}
+builder-is_before-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let x = known.element-a.value in
+    let y = known.element-b.value in
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let step = before_at a b i known.element-a.is known.element-b.is in
+    let last : (ltb x y || eqb x y && before (drop (i + 1) a) (drop (i + 1) b)) ≡ before (drop (i + 1) a) (drop (i + 1) b) =
+      grind only (known.if-a-b.is) in
+    ( omega only (known.i.is, known.if-i-len.is, known.len.ensures.value)
+    , omega only (known.i.is, known.if-i-len-then-i-len.is, known.len-then-i-len.ensures.value)
+    , known.loop-i.invariant.2 ∙ step ∙ last ∙ ap (λ n. before (drop n a) (drop n b)) (sym known.i.is) )
+
+pub builder-is_before-returns {𝓁} : needs.builder-is_before-returns-goal {𝓁}
+builder-is_before-returns known =
+    let i = known.loop-i.i in
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let ends : (length a ≤ i) ⊎ (length b ≤ i) =
+      elim known.not-then-i-len.branch [
+          inl way ↦ inl (omega only (way.if-i-len.is, known.len.ensures.value))
+        | inr way ↦ inr (omega only (way.if-i-len-then-i-len.is, way.len-then-i-len.ensures.value))
+      ] in
+    sym (known.loop-i.invariant.2 ∙ before_end a b i ends known.loop-i.invariant.0 known.loop-i.invariant.1
+      ∙ ap (ltb i) (sym known.len-2.ensures.value))
+
+-- ---- The next key's branches
+
+pub builder-join-in_bounds-key {𝓁} : needs.builder-join-in_bounds-key-goal {𝓁}
+builder-join-in_bounds-key known = omega only (start known.args.frames.now known.requires.nested)
+  where
+    start : (frames : List Frame) → Nested known.args.key.now (known.args.at + 1) frames
+      → known.args.at + 1 ≤ length known.args.key.now
+    start [] nested = nested
+    start (_ ∷ _) nested = omega only (nested.0, nested.1)
+
+pub builder-insert-prove {𝓁} : needs.builder-insert-prove-goal {𝓁}
+builder-insert-prove known =
+    let is : known.shared-at.result ≡ shared known.args.key.now known.args.next.now = known.shared-at.ensures.value in
+    ( subst (Parts known.args.key.now known.args.value known.args.next.now []) (sym is)
+        (before_parts known.args.key.now known.args.value known.args.next.now [] known.requires.later)
+    , is )
+
+pub builder-insert-loop-i-preserved {𝓁} : needs.builder-insert-loop-i-preserved-goal {𝓁}
+builder-insert-loop-i-preserved known =
+    let frames : List Frame = known.args.frames in
+    let i = known.loop-i.i in
+    let same : known.deref.result.now ≡ frames = grind only (with_elements, known.deref.ensures.value) in
+    let found : get_elem? frames i ≡ some known.element-value.value =
+      ap (λ it. get_elem? it i) (sym same) ∙ known.element-value.is in
+    let low : known.element-value.value.level < known.shared-at.result =
+      omega only (ap (λ (it : Frame). it.level) known.fields_of-value.is, known.if-level-at.is) in
+    let step = insert_past known.args.key.now known.args.value known.args.next.now frames i known.shared-at.result found low in
+    let later : List Frame = insert known.args.key.now known.args.value known.args.next.now [] (drop (i + 1) frames)
+      known.shared-at.result in
+    ( omega only (known.i.is, known.if-i-len.is, known.len.ensures.value)
+    , known.loop-i.invariant.1 ∙ ap (λ it. take i frames ++ it) step
+      ∙ sym (append_assoc (take i frames) (known.element-value.value ∷ []) later)
+      ∙ ap (λ it. it ++ later) (sym (take_next frames i found))
+      ∙ ap (λ n. take n frames ++ insert known.args.key.now known.args.value known.args.next.now [] (drop n frames)
+          known.shared-at.result) (sym known.i.is) )
+
+parts_at : (key value next : List ℕ) (at : ℕ) → at ≡ shared key next → before key next ≡ true → Parts key value next [] at
+parts_at key value next at is late = subst (Parts key value next []) (sym is) (before_parts key value next [] late)
+
+-- The key ends where the next one goes on.
+at_end : (key value next : List ℕ) (frames : List Frame) (i at : ℕ) → at ≡ length key → Nested key 0 frames
+  → Reached key value next frames i at
+  → insert key value next [] (drop i frames) at ≡ value_frame key value next [] at ∷ []
+at_end key value next frames i at ends nested reached =
+    let is : ltb at (length key) ≡ false = grind only (ends) in
+    insert_fresh key value next frames i at nested reached
+      (λ frame found same. omega only ((nested_at key 0 frames i nested found).1, ends, same))
+    ∙ ap (λ it. cond it (child_frame key value next [] (drop i frames) at) (value_frame key value next [] at) ∷ []) is
+
+on_the_way : (key value next : List ℕ) (frames : List Frame) (i at : ℕ) → at < length key → Nested key 0 frames
+  → Reached key value next frames i at → ((frame : Frame) → get_elem? frames i ≡ some frame → ¬ (frame.level ≡ at))
+  → insert key value next [] (drop i frames) at ≡ child_frame key value next [] (drop i frames) at ∷ []
+on_the_way key value next frames i at long nested reached other =
+    let is : ltb at (length key) ≡ true = grind only (long) in
+    insert_fresh key value next frames i at nested reached other
+    ∙ ap (λ it. cond it (child_frame key value next [] (drop i frames) at) (value_frame key value next [] at) ∷ []) is
+
+pub builder-insert-returns-then-at-len {𝓁} : needs.builder-insert-returns-then-at-len-goal {𝓁}
+builder-insert-returns-then-at-len known =
+    let key = known.args.key.now in
+    let value : List ℕ = known.args.value in
+    let next = known.args.next.now in
+    let frames : List Frame = known.args.frames in
+    let i = known.loop-i.i in
+    let at = known.shared-at.result in
+    let reached : Reached key value next frames i at =
+      elim known.not-then-i-len.branch [
+          inl way ↦ inl (omega only (way.if-i-len.is, known.len.ensures.value))
+        | inr way ↦
+            let same : way.deref.result.now ≡ frames = grind only (with_elements, way.deref.ensures.value) in
+            inr
+              ( way.element-value.value
+              , ap (λ it. get_elem? it i) (sym same) ∙ way.element-value.is
+              , omega only (ap (λ (it : Frame). it.level) way.fields_of-value.is, way.if-level-at.is) )
+      ] in
+    let nibble : known.element-next.value ≡ get_or next at 0 =
+      grind only (elements, get_elem?-eq-get_or, known.element-next.is) in
+    let links_are : known.borrow-put_blanks.new ≡ blanks (nibble_at next at) =
+      known.put_blanks.ensures.value ∙ ap₂ (λ (a b : List ℕ). a ++ b) known.new-links.ensures.value (ap blanks nibble) in
+    let last : known.borrow-push.new ≡ take i frames ++ value_frame key value next [] at ∷ [] =
+      known.push.ensures.value
+      ∙ ap₂ (λ (a b : List Frame). a ++ b) known.truncate.ensures.keeps
+          (ap (λ (it : List ℕ). (let made : Frame = record { level = at; links = it; value = value } in made) ∷ []) links_are) in
+    last
+    ∙ ap (λ it. take i frames ++ it)
+        (sym (at_end key value next frames i at (known.if-at-len.is ∙ known.len-2.ensures.value) known.requires.nested reached))
+    ∙ sym known.loop-i.invariant.1
+    ∙ ap (insert key value next [] frames) known.shared-at.ensures.value
+
+pub builder-insert-join-requires-clause-nested {𝓁} : needs.builder-insert-join-requires-clause-nested-goal {𝓁}
+builder-insert-join-requires-clause-nested known =
+    let key = known.args.key.now in
+    let frames : List Frame = known.args.frames in
+    let i = known.loop-i.i in
+    let at = known.shared-at.result in
+    let same : known.deref-then-i-len.result.now ≡ frames = grind only (with_elements, known.deref-then-i-len.ensures.value) in
+    let there = nested_at key 0 frames i known.requires.nested
+      (ap (λ it. get_elem? it i) (sym same) ∙ known.element-value.is) in
+    let level_is : suc known.element-value.value.level ≡ at + 1 =
+      omega only (ap (λ (it : Frame). it.level) known.fields_of-value.is, known.if-level-at-then-i-len.is) in
+    let part : known.index.result.now ≡ drop (i + 1) frames =
+      grind only (with_elements, known.index.ensures.value, known.deref-then-level-at-4.ensures.value) in
+    subst (Nested key (at + 1)) (sym part)
+      (subst (λ n. Nested key n (drop (i + 1) frames)) level_is there.2)
+
+pub builder-insert-returns-then-level-at {𝓁} : needs.builder-insert-returns-then-level-at-goal {𝓁}
+builder-insert-returns-then-level-at known =
+    let key = known.args.key.now in
+    let value : List ℕ = known.args.value in
+    let next = known.args.next.now in
+    let frames : List Frame = known.args.frames in
+    let i = known.loop-i.i in
+    let at = known.shared-at.result in
+    let frame = known.element-value.value in
+    let same : known.deref-then-i-len.result.now ≡ frames = grind only (with_elements, known.deref-then-i-len.ensures.value) in
+    let same_2 : known.deref-then-level-at.result.now ≡ frames =
+      grind only (with_elements, known.deref-then-level-at.ensures.value) in
+    let same_3 : known.deref-then-level-at-5.result.now ≡ frames =
+      grind only (with_elements, known.deref-then-level-at-5.ensures.value) in
+    let found : get_elem? frames i ≡ some frame = ap (λ it. get_elem? it i) (sym same) ∙ known.element-value.is in
+    let is_2 : frame ≡ known.element-value-2.value =
+      some-injective _ _ (sym found ∙ ap (λ it. get_elem? it i) (sym same_2) ∙ known.element-value-2.is) in
+    let is_3 : frame ≡ known.element-value-3.value =
+      some-injective _ _ (sym found ∙ ap (λ it. get_elem? it i) (sym same_3) ∙ known.element-value-3.is) in
+    let links_were : frame.links ≡ known.fields_of-value-2.links =
+      ap (λ (it : Frame). it.links) (is_2 ∙ known.fields_of-value-2.is) in
+    let value_was : frame.value ≡ known.fields_of-value-3.value =
+      ap (λ (it : Frame). it.value) (is_3 ∙ known.fields_of-value-3.is) in
+    let links_copy : known.borrow-extend_from_slice.new ≡ frame.links =
+      grind only (with_elements, known.extend_from_slice.ensures.value, known.new-links.ensures.value,
+        known.deref-then-level-at-2.ensures.value, links_were) in
+    let value_copy : known.borrow-extend_from_slice-then-level-at.new ≡ frame.value =
+      grind only (with_elements, known.extend_from_slice-then-level-at.ensures.value, known.new-held.ensures.value,
+        known.deref-then-level-at-6.ensures.value, value_was) in
+    let part : known.index.result.now ≡ drop (i + 1) frames =
+      grind only (with_elements, known.index.ensures.value, known.deref-then-level-at-4.ensures.value) in
+    let value_is : known.deref-then-level-at-3.result.now ≡ value =
+      grind only (with_elements, known.deref-then-level-at-3.ensures.value) in
+    let links_are : known.borrow-join.new ≡ joined_links key value next [] frame.links (drop (i + 1) frames) at =
+      known.join.ensures.value
+      ∙ ap (λ it. joined_links key it next [] known.borrow-extend_from_slice.new known.index.result.now at) value_is
+      ∙ ap₂ (λ a b. joined_links key value next [] a b at) links_copy part in
+    let last : known.borrow-push-then-level-at.new
+        ≡ take i frames ++ record {
+            level = at; links = joined_links key value next [] frame.links (drop (i + 1) frames) at; value = frame.value
+          } ∷ [] =
+      known.push-then-level-at.ensures.value
+      ∙ ap₂ (λ (a b : List Frame). a ++ b) known.truncate-then-level-at.ensures.keeps
+          (ap₂ (λ (a b : List ℕ). (let made : Frame = record { level = at; links = a; value = b } in made) ∷ [])
+            links_are value_copy) in
+    last
+    ∙ ap (λ it. take i frames ++ it)
+        (sym (insert_here key value next frames i at found
+          (ap (λ (it : Frame). it.level) known.fields_of-value.is ∙ known.if-level-at-then-i-len.is)))
+    ∙ sym known.loop-i.invariant.1
+    ∙ ap (insert key value next [] frames) known.shared-at.ensures.value
+
+-- What the end of the search says, for the two goals below
+key_goes_on : (key value next : List ℕ) (at : ℕ) → at ≡ shared key next → before key next ≡ true → ¬ (at ≡ length key)
+  → at < length key
+key_goes_on key value next at is late on =
+    elim (parts_at key value next at is late).2 [ inl ends ↦ absurd (on ends) | inr more ↦ more.0 ]
+
+pub builder-insert-join-2-requires-clause-nested {𝓁} : needs.builder-insert-join-2-requires-clause-nested-goal {𝓁}
+builder-insert-join-2-requires-clause-nested known =
+    let key = known.args.key.now in
+    let value : List ℕ = known.args.value in
+    let next = known.args.next.now in
+    let frames : List Frame = known.args.frames in
+    let i = known.loop-i.i in
+    let at = known.shared-at.result in
+    let long : at < length key =
+      key_goes_on key value next at known.shared-at.ensures.value known.requires.later
+        (λ same. known.if-at-len.is (same ∙ sym known.len-2.ensures.value)) in
+    let reached : Reached key value next frames i at =
+      elim known.not-then-i-len.branch [
+          inl way ↦ inl (omega only (way.if-i-len.is, known.len.ensures.value))
+        | inr way ↦
+            let same : way.deref.result.now ≡ frames = grind only (with_elements, way.deref.ensures.value) in
+            inr
+              ( way.element-value.value
+              , ap (λ it. get_elem? it i) (sym same) ∙ way.element-value.is
+              , omega only (ap (λ (it : Frame). it.level) way.fields_of-value.is, way.if-level-at.is) )
+      ] in
+    let other : (frame : Frame) → get_elem? frames i ≡ some frame → ¬ (frame.level ≡ at) =
+      λ frame found is. elim known.if-i-len-2.branch [
+          inl way ↦
+            let same : way.deref-then-i-len.result.now ≡ frames =
+              grind only (with_elements, way.deref-then-i-len.ensures.value) in
+            let it_is : frame ≡ way.element-value.value =
+              some-injective _ _ (sym found ∙ ap (λ it. get_elem? it i) (sym same) ∙ way.element-value.is) in
+            way.if-level-at-then-i-len.is
+              (sym (ap (λ (it : Frame). it.level) (it_is ∙ way.fields_of-value.is)) ∙ is)
+        | inr way ↦
+            let past : length frames ≤ i = omega only (way.if-i-len-2.is, known.len-3.ensures.value) in
+            absurd (grind only (sym found ∙ get_elem?-eq-none frames past))
+      ] in
+    let part : known.index-2.result.now ≡ drop i frames =
+      grind only (with_elements, known.index-2.ensures.value, known.deref-3.ensures.value) in
+    subst (Nested key (at + 1)) (sym part) (nested_from key value next frames i at long known.requires.nested reached other)
+
+pub builder-insert-returns {𝓁} : needs.builder-insert-returns-goal {𝓁}
+builder-insert-returns known =
+    let key = known.args.key.now in
+    let value : List ℕ = known.args.value in
+    let next = known.args.next.now in
+    let frames : List Frame = known.args.frames in
+    let i = known.loop-i.i in
+    let at = known.shared-at.result in
+    let long : at < length key =
+      key_goes_on key value next at known.shared-at.ensures.value known.requires.later
+        (λ same. known.if-at-len.is (same ∙ sym known.len-2.ensures.value)) in
+    let reached : Reached key value next frames i at =
+      elim known.not-then-i-len.branch [
+          inl way ↦ inl (omega only (way.if-i-len.is, known.len.ensures.value))
+        | inr way ↦
+            let same : way.deref.result.now ≡ frames = grind only (with_elements, way.deref.ensures.value) in
+            inr
+              ( way.element-value.value
+              , ap (λ it. get_elem? it i) (sym same) ∙ way.element-value.is
+              , omega only (ap (λ (it : Frame). it.level) way.fields_of-value.is, way.if-level-at.is) )
+      ] in
+    let other : (frame : Frame) → get_elem? frames i ≡ some frame → ¬ (frame.level ≡ at) =
+      λ frame found is. elim known.if-i-len-2.branch [
+          inl way ↦
+            let same : way.deref-then-i-len.result.now ≡ frames =
+              grind only (with_elements, way.deref-then-i-len.ensures.value) in
+            let it_is : frame ≡ way.element-value.value =
+              some-injective _ _ (sym found ∙ ap (λ it. get_elem? it i) (sym same) ∙ way.element-value.is) in
+            way.if-level-at-then-i-len.is
+              (sym (ap (λ (it : Frame). it.level) (it_is ∙ way.fields_of-value.is)) ∙ is)
+        | inr way ↦
+            let past : length frames ≤ i = omega only (way.if-i-len-2.is, known.len-3.ensures.value) in
+            absurd (grind only (sym found ∙ get_elem?-eq-none frames past))
+      ] in
+    let part : known.index-2.result.now ≡ drop i frames =
+      grind only (with_elements, known.index-2.ensures.value, known.deref-3.ensures.value) in
+    let value_is : known.deref-2.result.now ≡ value = grind only (with_elements, known.deref-2.ensures.value) in
+    let nibble : known.element-key.value ≡ get_or key at 0 =
+      grind only (elements, get_elem?-eq-get_or, known.element-key.is) in
+    let blanks_are : known.borrow-put_blanks-2.new ≡ blanks (nibble_at key at) =
+      known.put_blanks-2.ensures.value ∙ ap₂ (λ (a b : List ℕ). a ++ b) known.new-links.ensures.value (ap blanks nibble) in
+    let links_are : known.borrow-join-2.new
+        ≡ joined_links key value next [] (blanks (nibble_at key at)) (drop i frames) at =
+      known.join-2.ensures.value
+      ∙ ap (λ it. joined_links key it next [] known.borrow-put_blanks-2.new known.index-2.result.now at) value_is
+      ∙ ap₂ (λ a b. joined_links key value next [] a b at) blanks_are part in
+    let last : known.borrow-push-2.new ≡ take i frames ++ child_frame key value next [] (drop i frames) at ∷ [] =
+      known.push-2.ensures.value
+      ∙ ap₂ (λ (a b : List Frame). a ++ b) known.truncate-2.ensures.keeps
+          (ap₂ (λ (a b : List ℕ). (let made : Frame = record { level = at; links = a; value = b } in made) ∷ [])
+            links_are known.new.ensures.value) in
+    last
+    ∙ ap (λ it. take i frames ++ it)
+        (sym (on_the_way key value next frames i at long known.requires.nested reached other))
+    ∙ sym known.loop-i.invariant.1
+    ∙ ap (insert key value next [] frames) known.shared-at.ensures.value
+
+-- ---- The methods
+
+pub builder-impl-HashBuilder-add_leaf-returns-then-not-is_before-clause-refused {𝓁}
+  : needs.builder-impl-HashBuilder-add_leaf-returns-then-not-is_before-clause-refused-goal {𝓁}
+builder-impl-HashBuilder-add_leaf-returns-then-not-is_before-clause-refused known _ _ =
+    let it = known.fields_of-self in
+    ( known.end-self
+    , λ entries builds both.
+        let was : Holds it.started
+            (record { started = it.started; key = it.key; value = it.value; frames = it.frames }) entries =
+          subst (λ (b : Builder). Builds b entries) it.is builds in
+        let holds : Holds true
+            (record { started = it.started; key = it.key; value = it.value; frames = it.frames }) entries =
+          subst (λ is. Holds is
+            (record { started = it.started; key = it.key; value = it.value; frames = it.frames }) entries)
+            known.if-started.is was in
+        let late : before it.key known.args.key.now ≡ true =
+          later_last known.args.key.now it.key it.value it.frames 0 entries holds.0 both.1 in
+        let key_is : known.deref.result.now ≡ it.key = grind only (with_elements, known.deref.ensures.value) in
+        absurd (grind only (late, known.if-not-is_before.is, known.is_before.ensures.value,
+          ap (λ a. before a known.args.key.now) key_is)) )
+
+pub builder-impl-HashBuilder-add_leaf-invariant_of-self {𝓁} : needs.builder-impl-HashBuilder-add_leaf-invariant_of-self-goal {𝓁}
+builder-impl-HashBuilder-add_leaf-invariant_of-self known =
+    let it = known.fields_of-self in
+    let next = known.args.key.now in
+    let key_is : known.to_vec-key.result ≡ next = grind only (with_elements, known.to_vec-key.ensures.value) in
+    let nested : Nested next 0 known.if-started.self-frames =
+      elim known.if-started.branch [
+          inl way ↦
+            let old_key : way.deref.result.now ≡ it.key = grind only (with_elements, way.deref.ensures.value) in
+            let old_key_2 : way.deref-then-started.result.now ≡ it.key =
+              grind only (with_elements, way.deref-then-started.ensures.value) in
+            let late : before it.key next ≡ true =
+              ap (λ a. before a next) (sym old_key) ∙ sym way.is_before.ensures.value ∙ way.if-not-is_before.is in
+            subst (Nested next 0)
+              (sym (way.self-frames-is ∙ way.insert-frames.ensures.value
+                ∙ ap₂ (λ a b. insert a way.take-last.result next [] b (shared a next)) old_key_2 way.take-frames.ensures.taken))
+              (nested_insert it.key way.take-last.result next [] it.frames 0 (shared it.key next)
+                known.invariant_of-self.nested (omega only)
+                (before_parts it.key way.take-last.result next [] late))
+        | inr way ↦
+            subst (Nested next 0)
+              (sym (way.self-frames-is ∙ no_frames it.key it.frames (known.invariant_of-self.empty way.if-started.is)
+                known.invariant_of-self.nested))
+              (omega only)
+      ] in
+    record {
+      small = subst Nibbles (sym key_is) (known.are_nibbles.ensures.yes known.if-not-are_nibbles.is);
+      nested = subst (λ a. Nested a 0 known.if-started.self-frames) (sym key_is) nested;
+      empty = λ is. absurd (grind only (is));
+    }
+
+pub builder-impl-HashBuilder-add_leaf-returns-clause-added {𝓁}
+  : needs.builder-impl-HashBuilder-add_leaf-returns-clause-added-goal {𝓁}
+builder-impl-HashBuilder-add_leaf-returns-clause-added known _ entries builds =
+    let it = known.fields_of-self in
+    let next = known.args.key.now in
+    let more = known.args.value.now in
+    let small : Nibbles next = known.are_nibbles.ensures.yes known.if-not-are_nibbles.is in
+    let key_is : known.to_vec-key.result ≡ next = grind only (with_elements, known.to_vec-key.ensures.value) in
+    let value_is : known.to_vec-value.result ≡ more = grind only (with_elements, known.to_vec-value.ensures.value) in
+    let made : List ℕ → List ℕ → List Frame → Builder =
+      λ a b c. record { started = true; key = a; value = b; frames = c } in
+    let was : Holds it.started
+        (record { started = it.started; key = it.key; value = it.value; frames = it.frames }) entries =
+      subst (λ (b : Builder). Builds b entries) it.is builds in
+    let whole : Holds true (made next more known.if-started.self-frames) (entries ++ record { path = next; value = more } ∷ [])
+        × Later entries next =
+      elim known.if-started.branch [
+          inl way ↦
+            let old_key : way.deref.result.now ≡ it.key = grind only (with_elements, way.deref.ensures.value) in
+            let old_key_2 : way.deref-then-started.result.now ≡ it.key =
+              grind only (with_elements, way.deref-then-started.ensures.value) in
+            let late : before it.key next ≡ true =
+              ap (λ a. before a next) (sym old_key) ∙ sym way.is_before.ensures.value ∙ way.if-not-is_before.is in
+            let holds : Holds true
+                (record { started = it.started; key = it.key; value = it.value; frames = it.frames }) entries =
+              subst (λ is. Holds is
+                (record { started = it.started; key = it.key; value = it.value; frames = it.frames }) entries)
+                way.if-started.is was in
+            let value_was : way.take-last.result ≡ it.value = way.take-last.ensures.taken in
+            subst (λ (f : List Frame).
+                Holds true (made next more f) (entries ++ record { path = next; value = more } ∷ []) × Later entries next)
+              (sym (way.self-frames-is ∙ way.insert-frames.ensures.value
+                ∙ ap₂ (λ a b. insert a way.take-last.result next [] b (shared a next)) old_key_2 way.take-frames.ensures.taken
+                ∙ ap (λ v. insert it.key v next [] it.frames (shared it.key next)) value_was))
+              (holds_next it.key it.value next more it.frames entries known.invariant_of-self.small late holds)
+        | inr way ↦
+            let none_yet : entries ≡ [] =
+              subst (λ is. Holds is
+                (record { started = it.started; key = it.key; value = it.value; frames = it.frames }) entries)
+                way.if-started.is was in
+            subst (λ (f : List Frame).
+                Holds true (made next more f) (entries ++ record { path = next; value = more } ∷ []) × Later entries next)
+              (sym (way.self-frames-is ∙ no_frames it.key it.frames (known.invariant_of-self.empty way.if-started.is)
+                known.invariant_of-self.nested))
+              (subst (λ (e : List Entry).
+                  Holds true (made next more []) (e ++ record { path = next; value = more } ∷ []) × Later e next)
+                (sym none_yet) (holds_first next more , tt))
+      ] in
+    let self_is : known.args.self.new ≡ made next more known.if-started.self-frames =
+      known.end-self ∙ ap₂ (λ a b. made a b known.if-started.self-frames) key_is value_is in
+    ( subst (λ (b : Builder). Builds b (entries ++ record { path = next; value = more } ∷ [])) (sym self_is) whole.0
+    , small , whole.1 )
+
+pub builder-impl-HashBuilder-root-returns {𝓁} : needs.builder-impl-HashBuilder-root-returns-goal {𝓁}
+builder-impl-HashBuilder-root-returns known entries builds =
+    let it = known.fields_of-self in
+    let was : Holds it.started
+        (record { started = it.started; key = it.key; value = it.value; frames = it.frames }) entries =
+      subst (λ (b : Builder). Builds b entries) it.is builds in
+    let holds : Holds true
+        (record { started = it.started; key = it.key; value = it.value; frames = it.frames }) entries =
+      subst (λ is. Holds is
+        (record { started = it.started; key = it.key; value = it.value; frames = it.frames }) entries)
+        known.if-not-started.is was in
+    let key_1 : known.deref.result.now ≡ it.key = grind only (with_elements, known.deref.ensures.value) in
+    let key_2 : known.deref-3.result.now ≡ it.key = grind only (with_elements, known.deref-3.ensures.value) in
+    let value_1 : known.deref-2.result.now ≡ it.value = grind only (with_elements, known.deref-2.ensures.value) in
+    let value_2 : known.deref-4.result.now ≡ it.value = grind only (with_elements, known.deref-4.ensures.value) in
+    let frames_is : known.deref-5.result.now ≡ it.frames = grind only (with_elements, known.deref-5.ensures.value) in
+    let same : known.deref-6.result.now ≡ known.node_from.result = grind only (with_elements, known.deref-6.ensures.value) in
+    let below : known.close.result ≡ hang it.key it.value it.frames =
+      known.close.ensures.value ∙ ap₂ (λ a b. hang a b known.deref-5.result.now) key_2 value_2
+      ∙ ap (hang it.key it.value) frames_is in
+    let sealed_is : known.deref-6.result.now ≡ seal it.key it.value it.frames 0 =
+      same ∙ known.node_from.ensures.value ∙ ap₂ (λ a b. node_of a b 0 known.close.result) key_1 value_1
+      ∙ ap (node_of it.key it.value 0) below in
+    known.keccak256-2.ensures.value ∙ ap keccak256 sealed_is
+    ∙ sym (holds_root it.key it.value it.frames entries known.invariant_of-self.small holds)

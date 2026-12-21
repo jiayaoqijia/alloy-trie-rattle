@@ -1,0 +1,49 @@
+-- Copyright 2026 The alloy-trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What a `HashBuilder` holds, and the order that its keys have to come in. A reviewer needs only `Nibbles`, `before` and
+-- `Later`. The contracts of `new`, `add_leaf` and `root` say all that matters about `Builds`: it holds for no entries at
+-- first, then for one more entry after each `add_leaf`, and for any entries that it holds for, `root` gives their root.
+pub mod Builds
+pub mod Lemmas
+
+from Prim.Native.Nat use suc, ℕ, ◌<◌, ◌≤◌
+from Rattle.trie.specs use Entry
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+-- A branch that may still get children. It has the links to the children before the one that the last key is in.
+pub record Frame : Type 0 where
+  pub level : ℕ
+  pub links : List ℕ
+  pub value : List ℕ
+
+-- The last key and value, and the branches on that key's way, from the root down
+pub record Builder : Type 0 where
+  pub started : Bool
+  pub key : List ℕ
+  pub value : List ℕ
+  pub frames : List Frame
+
+abbrev pub Nibbles : List ℕ → Type 0
+Nibbles [] = Unit
+Nibbles (nibble ∷ rest) = (nibble < 16) × Nibbles rest
+
+-- Whether the first key comes before the second one in the order of a dictionary. A key comes before its extensions.
+abbrev pub before : List ℕ → List ℕ → Bool
+before _ [] = false
+before [] (_ ∷ _) = true
+before (x ∷ a) (y ∷ b) = ltb x y || (eqb x y && before a b)
+
+-- The key comes after all of these.
+abbrev pub Later : List Entry → (key : List ℕ) → Type 0
+Later [] _ = Unit
+Later (entry ∷ rest) key = (before entry.path key ≡ true) × Later rest key
+
+-- The branches are on the key's way, each one below the one before it.
+abbrev pub Nested : (key : List ℕ) (from : ℕ) → List Frame → Type 0
+Nested key from [] = from ≤ length key
+Nested key from (frame ∷ frames) = (from ≤ frame.level) × (frame.level < length key) × Nested key (suc frame.level) frames

@@ -1,0 +1,85 @@
+// Copyright 2026 The alloy-trie-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Branches that may still get children, and the nodes that they make when they are closed
+
+use rlp::{put_list, put_string};
+use std::marker::Model;
+use trie::{compact, put_child};
+
+ghost { from native.List use drop, length, take };
+ghost { from Rattle.builder.specs.Lemmas.Frames use closed, hang, leaf_node, nibble_at, node_of, stem_node };
+ghost { from Rattle.builder.specs.Lemmas.Prefixes use blanks };
+
+/// An open branch, with the links to the children before the one that the last key is in
+#[derive(Drop)]
+pub struct Frame {
+    pub level: usize,
+    pub links: Vec<u8>,
+    pub value: Vec<u8>,
+}
+
+impl Model for Frame {
+    ghost Value = { specs.Frame };
+    ghost Frame = { λ level links value. record { level = level; links = links; value = value } };
+}
+
+/// The links to `count` children that aren't there
+pub fn put_blanks(out: &mut Vec<u8>, count: u8)
+    ensures { out.new ≡ out.old ++ blanks count }
+{
+    let mut left = count;
+    while left > 0 {
+        out.push(0x80);
+        left -= 1;
+    }
+}
+
+/// The node for the last key from `level` on, given the first branch below it, with its level
+pub fn node_from(key: &[u8], value: &[u8], level: usize, below: &Option<(usize, Vec<u8>)>) -> Vec<u8>
+    requires fits { level ≤ length key.now }
+    requires deeper { (it : _) → below.now ≡ Some it → (level ≤ it.0) × (it.0 ≤ length key.now) }
+    ensures { result ≡ node_of key.now value.now level below.now }
+{
+    let mut out = Vec::new();
+    let mut inside = Vec::new();
+    match below {
+        None => {
+            put_string(&mut inside, &compact(&key[level..], true));
+            put_string(&mut inside, value);
+            put_list(&mut out, &inside);
+        }
+        Some((at, encoded)) => {
+            if level < *at {
+                put_string(&mut inside, &compact(&key[level..*at], false));
+                put_child(&mut inside, encoded);
+                put_list(&mut out, &inside);
+            } else {
+                out.extend_from_slice(encoded);
+            }
+        }
+    }
+    out
+}
+
+/// Closes the branches from the deepest one up, and gives the first one's level and node.
+pub fn close(key: &[u8], value: &[u8], frames: &[Frame], from: usize) -> Option<(usize, Vec<u8>)>
+    requires small { specs.Nibbles key.now }
+    requires nested { specs.Nested key.now from frames.now }
+    ensures { result ≡ hang key.now value.now frames.now }
+{
+    let mut below = None;
+    let mut i = frames.len();
+    while i > 0 {
+        i -= 1;
+        let frame = &frames[i];
+        let mut inside = frame.links.clone();
+        put_child(&mut inside, &node_from(key, value, frame.level + 1, &below));
+        put_blanks(&mut inside, 15 - key[frame.level]);
+        put_string(&mut inside, &frame.value);
+        let mut out = Vec::new();
+        put_list(&mut out, &inside);
+        below = Some((frame.level, out));
+    }
+    below
+}

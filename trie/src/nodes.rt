@@ -66,7 +66,7 @@ fn ended(entries: &[Entry], level: usize) -> Vec<u8>
 }
 
 /// A node inside another one: itself if it is short, and else its hash. EELS: encode_internal_node
-fn put_child(out: &mut Vec<u8>, encoded: &[u8])
+pub fn put_child(out: &mut Vec<u8>, encoded: &[u8])
     ensures { out.new ≡ out.old ++ specs.child encoded.now }
 {
     if encoded.len() < 32 {

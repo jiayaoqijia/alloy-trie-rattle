@@ -6,5 +6,5 @@ mod nodes;
 mod paths;
 mod tests;
 
-pub use nodes::{longest, node, ordered_root, prefix, root, under, Entry};
+pub use nodes::{longest, node, ordered_root, prefix, put_child, root, under, Entry};
 pub use paths::{compact, nibbles, shared};

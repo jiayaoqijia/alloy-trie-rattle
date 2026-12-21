@@ -1,0 +1,170 @@
+// Copyright 2026 The alloy-trie-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use keccak::keccak256;
+use std::marker::Model;
+use trie::{put_child, shared};
+
+use crate::nodes::{close, node_from, put_blanks, Frame};
+
+ghost { from native.List use length };
+ghost { from Rattle.builder.specs.Builds use Builds };
+ghost { from Rattle.builder.specs.Lemmas.Frames use Parts, insert, joined_links, nibble_at };
+ghost { from Rattle.trie.specs use Entry, root as root_of, shared as shared_of };
+
+/// Takes the entries of a trie in the order of their keys, and gives their root.
+#[derive(Drop)]
+pub struct HashBuilder {
+    started: bool,
+    key: Vec<u8>,
+    value: Vec<u8>,
+    frames: Vec<Frame>,
+    ghost small: { specs.Nibbles key },
+    ghost nested: { specs.Nested key 0 frames },
+    ghost empty: { started ≡ false → key ≡ [] },
+}
+
+impl Model for HashBuilder {
+    ghost Value = { specs.Builder };
+    ghost HashBuilder = {
+        λ started key value frames. record { started = started; key = key; value = value; frames = frames }
+    };
+}
+
+/// Why `add_leaf` refused a key
+#[derive(Clone, Copy)]
+pub enum AddError {
+    /// It has a number above 15.
+    NotNibbles,
+    /// It doesn't come after the last key.
+    NotLater,
+}
+
+/// Whether all of these are below 16
+fn are_nibbles(key: &[u8]) -> bool
+    ensures yes { result ≡ true → specs.Nibbles key.now }
+    ensures no { result ≡ false → ¬ specs.Nibbles key.now }
+{
+    for &nibble in key {
+        if nibble >= 16 {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether `a` comes before `b`
+fn is_before(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ specs.before a.now b.now }
+{
+    let mut i = 0;
+    while i < a.len() && i < b.len() {
+        if a[i] != b[i] {
+            return a[i] < b[i];
+        }
+        i += 1;
+    }
+    i < b.len()
+}
+
+/// The link to the child that is closed now, and to those between it and the next one
+fn join(out: &mut Vec<u8>, key: &[u8], value: &[u8], frames: &[Frame], next: &[u8], at: usize)
+    requires small { specs.Nibbles key.now }
+    requires small_next { specs.Nibbles next.now }
+    requires nested { specs.Nested key.now (at + 1) frames.now }
+    requires long { at < length next.now }
+    requires less { nibble_at key.now at < nibble_at next.now at }
+    ensures { out.new ≡ joined_links key.now value.now next.now [] out.old frames.now at }
+{
+    put_child(out, &node_from(key, value, at + 1, &close(key, value, frames, at + 1)));
+    put_blanks(out, next[at] - (key[at] + 1));
+}
+
+/// The branches on the way of `next`, which comes after `key`
+fn insert(key: &[u8], value: Vec<u8>, mut frames: Vec<Frame>, next: &[u8]) -> Vec<Frame>
+    requires small { specs.Nibbles key.now }
+    requires small_next { specs.Nibbles next.now }
+    requires nested { specs.Nested key.now 0 frames }
+    requires later { specs.before key.now next.now ≡ true }
+    ensures { result ≡ insert key.now value next.now [] frames (shared_of key.now next.now) }
+{
+    let at = shared(key, next, 0);
+    prove! { Parts key.now value next.now [] at × (at ≡ shared_of key.now next.now) };
+    let mut i = 0;
+    while i < frames.len() && frames[i].level < at {
+        i += 1;
+    }
+    let mut links = Vec::new();
+    if at == key.len() {
+        put_blanks(&mut links, next[at]);
+        frames.truncate(i);
+        frames.push(Frame { level: at, links, value });
+        return frames;
+    }
+    if i < frames.len() {
+        if frames[i].level == at {
+            links.extend_from_slice(&frames[i].links);
+            join(&mut links, key, &value, &frames[i + 1..], next, at);
+            let mut held = Vec::new();
+            held.extend_from_slice(&frames[i].value);
+            frames.truncate(i);
+            frames.push(Frame { level: at, links, value: held });
+            return frames;
+        }
+    }
+    put_blanks(&mut links, key[at]);
+    join(&mut links, key, &value, &frames[i..], next, at);
+    frames.truncate(i);
+    frames.push(Frame { level: at, links, value: Vec::new() });
+    frames
+}
+
+impl HashBuilder {
+    /// One that has no entries yet
+    pub fn new() -> HashBuilder
+        ensures { Builds result [] }
+    {
+        HashBuilder { started: false, key: Vec::new(), value: Vec::new(), frames: Vec::new() }
+    }
+
+    /// Adds the next entry. Its key is in nibbles, and has to come after all keys before it, in the order of a
+    /// dictionary. If it doesn't, nothing changes.
+    pub fn add_leaf(&mut self, key: &[u8], value: &[u8]) -> Result<(), AddError>
+        ensures added {
+            result ≡ Ok tt → (entries : List Entry) → Builds self.old entries →
+            Builds self.new (entries ++ [ record { path = key.now; value = value.now } ])
+            × specs.Nibbles key.now × specs.Later entries key.now
+        }
+        ensures refused {
+            (why : _) → result ≡ Err why →
+            (self.new ≡ self.old)
+            × ((entries : List Entry) → Builds self.old entries → ¬ (specs.Nibbles key.now × specs.Later entries key.now))
+        }
+    {
+        if !are_nibbles(key) {
+            return Err(AddError::NotNibbles);
+        }
+        if self.started {
+            if !is_before(&self.key, key) {
+                return Err(AddError::NotLater);
+            }
+            let frames = std::mem::take(&mut self.frames);
+            let last = std::mem::take(&mut self.value);
+            self.frames = insert(&self.key, last, frames, key);
+        }
+        self.started = true;
+        self.key = key.to_vec();
+        self.value = value.to_vec();
+        Ok(())
+    }
+
+    /// The root of the trie with the entries so far. More may still be added.
+    pub fn root(&self) -> [u8; 32]
+        ensures { (entries : List Entry) → Builds self.now entries → result ≡ root_of entries }
+    {
+        if !self.started {
+            return keccak256(&[0x80]);
+        }
+        keccak256(&node_from(&self.key, &self.value, 0, &close(&self.key, &self.value, &self.frames, 0)))
+    }
+}

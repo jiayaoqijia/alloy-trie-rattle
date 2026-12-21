@@ -1,0 +1,151 @@
+-- Copyright 2026 The alloy-trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod Nodes ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.builder.crate.needs use
+    nodes-close-in_bounds-key-goal, nodes-close-loop-i-preserved-goal, nodes-close-node_from-requires-clause-deeper-goal,
+    nodes-close-node_from-requires-clause-fits-goal, nodes-close-overflow_add-level-goal,
+    nodes-close-overflow_sub-key-goal, nodes-node_from-returns-goal
+from Rattle.builder.specs use Frame, Nested
+from Rattle.builder.specs.Lemmas.Adding use hang_at, hang_fits, nested_at
+from Rattle.builder.specs.Lemmas.Frames use closed, hang, leaf_node, nibbles_get, node_of, stem_node
+from Rattle.builder.specs.Lemmas.Prefixes use blanks
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.rlp.specs use sequence, string
+from Rattle.trie.specs use child, compact
+from native.Bool use ltb
+from native.List use drop, drop-take, elements, get_elem?, get_elem?-eq-get_or, get_or, length, lengths, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub nodes-node_from-returns {𝓁} : nodes-node_from-returns-goal {𝓁}
+nodes-node_from-returns known =
+    let key = known.args.key.now in
+    let value = known.args.value.now in
+    let level = known.args.level in
+    elim known.match-below.branch [
+        inl way ↦
+          let part : way.index.result.now ≡ drop level key = grind only (with_elements, way.index.ensures.value) in
+          let packed : way.deref.result.now ≡ compact (drop level key) true =
+            grind only (with_elements, way.deref.ensures.value, way.compact.ensures.value, ap (λ it. compact it true) part) in
+          let inner : way.deref-in-None.result.now ≡ string (compact (drop level key) true) ++ string value =
+            grind only (with_elements, way.deref-in-None.ensures.value, way.put_string-in-None.ensures.value,
+              way.put_string.ensures.value, known.new-inside.ensures.value, ap string packed) in
+          let whole : known.match-below.out ≡ sequence (string (compact (drop level key) true) ++ string value) =
+            grind only (way.out-is, way.put_list.ensures.value, known.new-out.ensures.value, ap sequence inner) in
+          whole ∙ sym (ap (node_of key value level) way.in-None.is)
+      | inr way ↦
+          let at = way.in-Some.field-0.0 in
+          let encoded = way.in-Some.field-0.1 in
+          let goal : way.if-level-at.out ≡ stem_node key level at encoded =
+            elim way.if-level-at.branch [
+                inl deep ↦
+                  let part : deep.index-then-level-at.result.now ≡ take (at - level) (drop level key) =
+                    grind only (with_elements, deep.index-then-level-at.ensures.value) ∙ drop-take level at key in
+                  let packed : deep.deref-then-level-at.result.now ≡ compact (take (at - level) (drop level key)) false =
+                    grind only (with_elements, deep.deref-then-level-at.ensures.value,
+                      deep.compact-then-level-at.ensures.value, ap (λ it. compact it false) part) in
+                  let below : deep.deref-then-level-at-2.result.now ≡ encoded =
+                    grind only (with_elements, deep.deref-then-level-at-2.ensures.value) in
+                  let inner : deep.deref-then-level-at-3.result.now
+                      ≡ string (compact (take (at - level) (drop level key)) false) ++ child encoded =
+                    grind only (with_elements, deep.deref-then-level-at-3.ensures.value, deep.put_child.ensures.value,
+                      deep.put_string-then-level-at.ensures.value, known.new-inside.ensures.value, ap string packed,
+                      ap child below) in
+                  let is : ltb level at ≡ true = grind only (deep.if-level-at.is) in
+                  let whole : way.if-level-at.out
+                      ≡ sequence (string (compact (take (at - level) (drop level key)) false) ++ child encoded) =
+                    grind only (deep.out-is, deep.put_list-then-level-at.ensures.value, known.new-out.ensures.value,
+                      ap sequence inner) in
+                  whole ∙ sym (ap (λ it.
+                    cond it (sequence (string (compact (take (at - level) (drop level key)) false) ++ child encoded)) encoded) is)
+              | inr same ↦
+                  let is : ltb level at ≡ false = grind only (same.if-level-at.is) in
+                  let whole : way.if-level-at.out ≡ encoded =
+                    grind only (with_elements, same.out-is, same.extend_from_slice.ensures.value, known.new-out.ensures.value,
+                      same.deref-else-level-at.ensures.value) in
+                  whole ∙ sym (ap (λ it.
+                    cond it (sequence (string (compact (take (at - level) (drop level key)) false) ++ child encoded)) encoded) is)
+            ] in
+          way.out-is ∙ goal ∙ sym (ap (node_of key value level) way.in-Some.is)
+    ]
+
+pub nodes-close-overflow_add-level {𝓁} : nodes-close-overflow_add-level-goal {𝓁}
+nodes-close-overflow_add-level known =
+    let it = nested_at known.args.key.now known.args.from known.args.frames.now known.i.result known.requires.nested
+      known.element-frames.is in
+    omega only (it.1, ap (λ (frame : Frame). frame.level) known.fields_of-frame.is, known.ranges.key-length)
+
+pub nodes-close-node_from-requires-clause-fits {𝓁} : nodes-close-node_from-requires-clause-fits-goal {𝓁}
+nodes-close-node_from-requires-clause-fits known =
+    let it = nested_at known.args.key.now known.args.from known.args.frames.now known.i.result known.requires.nested
+      known.element-frames.is in
+    omega only (it.1, ap (λ (frame : Frame). frame.level) known.fields_of-frame.is)
+
+pub nodes-close-node_from-requires-clause-deeper {𝓁} : nodes-close-node_from-requires-clause-deeper-goal {𝓁}
+nodes-close-node_from-requires-clause-deeper known found is =
+    let it = nested_at known.args.key.now known.args.from known.args.frames.now known.i.result known.requires.nested
+      known.element-frames.is in
+    let next : known.loop-i.i ≡ known.i.result + 1 = omega only (known.i.is, known.loop-i-test.is) in
+    let fits = hang_fits known.args.key.now known.args.value.now (suc known.element-frames.value.level)
+      (drop (known.i.result + 1) known.args.frames.now) it.2 found
+      (ap (λ n. hang known.args.key.now known.args.value.now (drop n known.args.frames.now)) (sym next)
+        ∙ sym known.loop-i.invariant.1 ∙ is) in
+    ( omega only (fits.0, ap (λ (frame : Frame). frame.level) known.fields_of-frame.is) , fits.1 )
+
+pub nodes-close-in_bounds-key {𝓁} : nodes-close-in_bounds-key-goal {𝓁}
+nodes-close-in_bounds-key known =
+    let it = nested_at known.args.key.now known.args.from known.args.frames.now known.i.result known.requires.nested
+      known.element-frames.is in
+    omega only (it.1, ap (λ (frame : Frame). frame.level) known.fields_of-frame.is)
+
+pub nodes-close-overflow_sub-key {𝓁} : nodes-close-overflow_sub-key-goal {𝓁}
+nodes-close-overflow_sub-key known =
+    let small = nibbles_get known.args.key.now known.fields_of-frame.level known.requires.small in
+    grind only (elements, get_elem?-eq-get_or, small, known.element-key.is)
+
+pub nodes-close-loop-i-preserved {𝓁} : nodes-close-loop-i-preserved-goal {𝓁}
+nodes-close-loop-i-preserved known =
+    let key = known.args.key.now in
+    let value = known.args.value.now in
+    let frames = known.args.frames.now in
+    let i = known.i.result in
+    let frame = known.element-frames.value in
+    let next : known.loop-i.i ≡ i + 1 = omega only (known.i.is, known.loop-i-test.is) in
+    let level_is : frame.level ≡ known.fields_of-frame.level = ap (λ (it : Frame). it.level) known.fields_of-frame.is in
+    let links_are : frame.links ≡ known.fields_of-frame.links = ap (λ (it : Frame). it.links) known.fields_of-frame.is in
+    let value_is : frame.value ≡ known.fields_of-frame.value = ap (λ (it : Frame). it.value) known.fields_of-frame.is in
+    let last : List ℕ = node_of key value (suc frame.level) (hang key value (drop (i + 1) frames)) in
+    let last_is : known.deref.result.now ≡ last =
+      let one : known.deref.result.now ≡ known.node_from.result = grind only (with_elements, known.deref.ensures.value) in
+      one ∙ known.node_from.ensures.value
+      ∙ ap₂ (λ n it. node_of key value n it) {x = known.fields_of-frame.level + 1} {y = suc frame.level} (omega only (level_is))
+          (known.loop-i.invariant.1 ∙ ap (λ n. hang key value (drop n frames)) next) in
+    let nibble : known.element-key.value ≡ get_or key frame.level 0 =
+      grind only (elements, get_elem?-eq-get_or, known.element-key.is, level_is) in
+    let one : known.clone-inside.result ≡ frame.links =
+      grind only (with_elements, known.clone-inside.ensures.value, links_are) in
+    let two : known.borrow-put_child.new ≡ frame.links ++ child last =
+      known.put_child.ensures.value ∙ ap₂ (λ (a b : List ℕ). a ++ b) one (ap child last_is) in
+    let after : List ℕ = blanks (15 - get_or key frame.level 0) in
+    let three : known.borrow-put_blanks.new ≡ (frame.links ++ child last) ++ after =
+      known.put_blanks.ensures.value ∙ ap₂ (λ (a b : List ℕ). a ++ b) two (ap (λ n. blanks (15 - n)) nibble) in
+    let held : known.deref-2.result.now ≡ frame.value =
+      grind only (with_elements, known.deref-2.ensures.value, value_is) in
+    let four : known.borrow-put_string.new ≡ ((frame.links ++ child last) ++ after) ++ string frame.value =
+      known.put_string.ensures.value ∙ ap₂ (λ (a b : List ℕ). a ++ b) three (ap string held) in
+    let inner : known.deref-3.result.now ≡ frame.links ++ child last ++ after ++ string frame.value =
+      let same : known.deref-3.result.now ≡ known.borrow-put_string.new =
+        grind only (with_elements, known.deref-3.ensures.value) in
+      same ∙ four in
+    let whole : known.borrow-put_list.new ≡ closed key frame last =
+      grind only (known.put_list.ensures.value, known.new-out.ensures.value, ap sequence inner) in
+    ( omega only (known.i.is, known.loop-i.invariant.0)
+    , ap some (ap₂ (λ (a : ℕ) (b : List ℕ). (a , b)) (sym level_is) whole)
+      ∙ sym (hang_at key value frames i known.element-frames.is) )

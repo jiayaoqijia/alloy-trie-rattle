@@ -1,0 +1,51 @@
+-- Copyright 2026 The alloy-trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.builder.crate.given use
+    builder-are_nibbles-given, builder-insert-given, builder-is_before-given, nodes-close-given, nodes-put_blanks-given
+from Rattle.builder.specs use Nibbles, before
+from Rattle.builder.specs.Lemmas.Frames use hang, insert
+from Rattle.builder.specs.Lemmas.Prefixes use blanks
+from Rattle.trie.specs use shared
+from native.List use drop, length, take
+from std.List use List, [], ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub nodes-put_blanks {𝓁} : nodes-put_blanks-given {𝓁, _}
+nodes-put_blanks = record {
+  loop-left = λ now. (now.left ≤ now.count) × (now.out.old ++ blanks now.left ≡ now.args.out.old ++ blanks now.count);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub nodes-close {𝓁} : nodes-close-given {𝓁, _}
+nodes-close = record {
+  loop-i = λ now.
+    (now.i ≤ length now.frames.now) × (now.below ≡ hang now.key.now now.value.now (drop now.i now.frames.now));
+  loop-i-measure = λ now. now.i;
+}
+
+abbrev pub builder-are_nibbles {𝓁} : builder-are_nibbles-given {𝓁, _}
+builder-are_nibbles = record {
+  loop-nibble = λ now. (Nibbles now.nibble-iterator → Nibbles now.key.now) × (Nibbles now.key.now → Nibbles now.nibble-iterator);
+}
+
+abbrev pub builder-is_before {𝓁} : builder-is_before-given {𝓁, _}
+builder-is_before = record {
+  loop-i = λ now.
+    (now.i ≤ length now.a.now) × (now.i ≤ length now.b.now)
+    × (before now.a.now now.b.now ≡ before (drop now.i now.a.now) (drop now.i now.b.now));
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub builder-insert {𝓁} : builder-insert-given {𝓁, _}
+builder-insert = record {
+  loop-i = λ now.
+    (now.i ≤ length now.frames)
+    × (insert now.key.now now.value now.next.now [] now.frames now.at
+      ≡ take now.i now.frames ++ insert now.key.now now.value now.next.now [] (drop now.i now.frames) now.at);
+  loop-i-measure = λ now. length now.frames - now.i;
+}

@@ -1,0 +1,14 @@
+-- Copyright 2026 The alloy-trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from native.List use elements, lengths
+from std.List use append-nil, append_assoc
+
+pub mod Builder
+pub mod Nodes
+
+pub ruleset default_tactic = (with_elements, elements, lengths, append-nil, append_assoc)

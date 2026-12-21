@@ -1,0 +1,191 @@
+-- Copyright 2026 The alloy-trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What one more entry changes in the parts of a node
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.trie.specs use Entry, child, each, ended, least, prefix, shared, under
+from Rattle.trie.specs.Lemmas.Order use All, shared_long, shared_self, shared_swap, shared_via
+from native.Bool use eqb, ltb
+from native.List use drop, get_or, length, length-drop
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Two paths
+
+pub shared_drop : (n : ℕ) (a b : List ℕ) → n ≤ shared a b → n + shared (drop n a) (drop n b) ≡ shared a b
+shared_drop zero _ _ _ = omega only
+shared_drop (suc _) [] _ far = absurd (omega only (far))
+shared_drop (suc _) (_ ∷ _) [] far = absurd (omega only (far))
+shared_drop (suc n) (x ∷ a) (y ∷ b) far = both (eqb x y) far (shared_drop n a b)
+  where
+    both : (is : Bool) → suc n ≤ cond is (suc (shared a b)) 0
+      → (n ≤ shared a b → n + shared (drop n a) (drop n b) ≡ shared a b)
+      → suc n + shared (drop n a) (drop n b) ≡ cond is (suc (shared a b)) 0
+    both true far rest = omega only (rest (omega only (far)))
+    both false far _ = absurd (omega only (far))
+
+pub shared_get : (n : ℕ) (a b : List ℕ) → n < shared a b → get_or a n 0 ≡ get_or b n 0
+shared_get _ [] _ far = absurd (omega only (far))
+shared_get _ (_ ∷ _) [] far = absurd (omega only (far))
+shared_get zero (x ∷ a) (y ∷ b) far = both (eqb x y) refl far
+  where
+    both : (is : Bool) → eqb x y ≡ is → 0 < cond is (suc (shared a b)) 0 → x ≡ y
+    both true is _ = grind only (is)
+    both false _ far = absurd (omega only (far))
+shared_get (suc n) (x ∷ a) (y ∷ b) far = both (eqb x y) far (shared_get n a b)
+  where
+    both : (is : Bool) → suc n < cond is (suc (shared a b)) 0 → (n < shared a b → get_or a n 0 ≡ get_or b n 0)
+      → get_or a n 0 ≡ get_or b n 0
+    both true far rest = rest (omega only (far))
+    both false far _ = absurd (omega only (far))
+
+-- If two paths part at `n`, then so does any path that goes on with the first one.
+pub shared_part : (a b c : List ℕ) (n : ℕ) → n < shared a b → shared a c ≡ n → shared b c ≡ n
+shared_part a b c n far is =
+    let most : n ≤ shared b c = shared_via a b c n (omega only (far)) (omega only (is)) in
+    let cases : (shared b c ≡ n) ⊎ (n < shared b c) = omega only (most) in
+    elim cases [
+        inl same ↦ same
+      | inr more ↦
+          absurd (omega only (is,
+            shared_via b a c (suc n) (omega only (far, shared_swap a b)) (omega only (more))))
+    ]
+
+-- ---- What all keys have in common
+
+pub least_append : (path : List ℕ) (level : ℕ) (a b : List Entry) (found : ℕ)
+  → least path level (a ++ b) found ≡ least path level b (least path level a found)
+least_append _ _ [] _ _ = refl
+least_append path level (entry ∷ a) b found =
+    least_append path level a b (min found (shared (drop level path) (drop level entry.path)))
+
+pub prefix_append : (first : Entry) (rest : List Entry) (last : Entry) (level : ℕ)
+  → prefix (first ∷ rest ++ last ∷ []) level
+    ≡ min (prefix (first ∷ rest) level) (shared (drop level first.path) (drop level last.path))
+prefix_append first rest last level =
+    least_append first.path level (first ∷ rest) (last ∷ []) (length first.path - level)
+
+-- Every key goes on like `path` up to `level`.
+abbrev pub Along : (path : List ℕ) (level : ℕ) → List Entry → Type 0
+Along path level = All (λ (it : Entry). level ≤ shared path it.path)
+
+least_shift : (path : List ℕ) (low high : ℕ) (entries : List Entry) (found : ℕ) → low ≤ high → Along path high entries
+  → least path low entries ((high - low) + found) ≡ (high - low) + least path high entries found
+least_shift _ _ _ [] _ _ _ = refl
+least_shift path low high (entry ∷ rest) found up along =
+    let one = shared_drop low path entry.path (omega only (up, along.0)) in
+    let two = shared_drop high path entry.path along.0 in
+    ap (least path low rest)
+      {y = (high - low) + min found (shared (drop high path) (drop high entry.path))} (omega only (one, two, up))
+    ∙ least_shift path low high rest (min found (shared (drop high path) (drop high entry.path))) up along.1
+
+pub prefix_shift : (first : Entry) (rest : List Entry) (low high : ℕ) → low ≤ high → Along first.path high (first ∷ rest)
+  → prefix (first ∷ rest) low ≡ (high - low) + prefix (first ∷ rest) high
+prefix_shift first rest low high up along =
+    ap (least first.path low (first ∷ rest))
+      {y = (high - low) + (length first.path - high)} (omega only (up, along.0, shared_self first.path))
+    ∙ least_shift first.path low high (first ∷ rest) (length first.path - high) up along
+
+pub along_append : (path : List ℕ) (level : ℕ) (a b : List Entry) → Along path level a → Along path level b
+  → Along path level (a ++ b)
+along_append _ _ [] _ _ two = two
+along_append path level (_ ∷ a) b one two = (one.0 , along_append path level a b one.1 two)
+
+pub along_via : (a b : List ℕ) (level : ℕ) (entries : List Entry) → level ≤ shared a b → Along a level entries
+  → Along b level entries
+along_via _ _ _ [] _ _ = tt
+along_via a b level (entry ∷ rest) far along =
+    (shared_via a b entry.path level far along.0 , along_via a b level rest far along.1)
+
+pub along_less : (path : List ℕ) (low high : ℕ) (entries : List Entry) → low ≤ high → Along path high entries
+  → Along path low entries
+along_less _ _ _ [] _ _ = tt
+along_less path low high (_ ∷ rest) up along = (omega only (up, along.0) , along_less path low high rest up along.1)
+
+-- ---- The entries below one nibble
+
+pub under_append : (level nibble : ℕ) (a b : List Entry) → under level nibble (a ++ b) ≡ under level nibble a ++ under level nibble b
+under_append _ _ [] _ = refl
+under_append level nibble (entry ∷ a) b =
+    ap (λ it. cond (ltb level (length entry.path) && eqb (get_or entry.path level 0) nibble) [ entry ] [] ++ it)
+      (under_append level nibble a b)
+    ∙ sym (append_assoc (cond (ltb level (length entry.path) && eqb (get_or entry.path level 0) nibble) [ entry ] [])
+        (under level nibble a) (under level nibble b))
+
+pub under_same : (level nibble : ℕ) (entry : Entry) → level < length entry.path → get_or entry.path level 0 ≡ nibble
+  → under level nibble (entry ∷ []) ≡ entry ∷ []
+under_same level nibble entry long same =
+    let is : (ltb level (length entry.path) && eqb (get_or entry.path level 0) nibble) ≡ true = grind only (long, same) in
+    ap (λ it. cond it [ entry ] [] ++ []) is
+
+pub under_other : (level nibble : ℕ) (entry : Entry) → ¬ (get_or entry.path level 0 ≡ nibble)
+  → under level nibble (entry ∷ []) ≡ []
+under_other level nibble entry other =
+    let is : (ltb level (length entry.path) && eqb (get_or entry.path level 0) nibble) ≡ false = grind only (other) in
+    ap (λ it. cond it [ entry ] [] ++ []) is
+
+pub under_all : (path : List ℕ) (level : ℕ) (entries : List Entry) → Along path (suc level) entries
+  → under level (get_or path level 0) entries ≡ entries
+under_all _ _ [] _ = refl
+under_all path level (entry ∷ rest) along =
+    let long : level < length entry.path = omega only (along.0, shared_long path entry.path) in
+    let same : get_or entry.path level 0 ≡ get_or path level 0 = sym (shared_get level path entry.path along.0) in
+    let is : (ltb level (length entry.path) && eqb (get_or entry.path level 0) (get_or path level 0)) ≡ true =
+      grind only (long, same) in
+    ap₂ (λ (it : Bool) (others : List Entry). cond it [ entry ] [] ++ others) is (under_all path level rest along.1)
+
+pub under_none : (path : List ℕ) (level nibble : ℕ) (entries : List Entry) → Along path (suc level) entries
+  → ¬ (get_or path level 0 ≡ nibble) → under level nibble entries ≡ []
+under_none _ _ _ [] _ _ = refl
+under_none path level nibble (entry ∷ rest) along other =
+    let same : get_or path level 0 ≡ get_or entry.path level 0 = shared_get level path entry.path along.0 in
+    let is : (ltb level (length entry.path) && eqb (get_or entry.path level 0) nibble) ≡ false = grind only (same, other) in
+    ap₂ (λ (it : Bool) (others : List Entry). cond it [ entry ] [] ++ others) is (under_none path level nibble rest along.1 other)
+
+-- ---- The value in a branch
+
+pub ended_append : (level : ℕ) (a b : List Entry) (found : List ℕ)
+  → ended level (a ++ b) found ≡ ended level b (ended level a found)
+ended_append _ [] _ _ = refl
+ended_append level (entry ∷ a) b found = ended_append level a b (cond (eqb (length entry.path) level) entry.value found)
+
+pub ended_longer : (level : ℕ) (entry : Entry) (found : List ℕ) → level < length entry.path
+  → ended level (entry ∷ []) found ≡ found
+ended_longer level entry found long =
+    let is : eqb (length entry.path) level ≡ false = grind only (long) in
+    ap (λ it. cond it entry.value found) is
+
+pub ended_none : (path : List ℕ) (level : ℕ) (entries : List Entry) (found : List ℕ) → Along path (suc level) entries
+  → ended level entries found ≡ found
+ended_none _ _ [] _ _ = refl
+ended_none path level (entry ∷ rest) found along =
+    let is : eqb (length entry.path) level ≡ false = grind only (along.0, shared_long path entry.path) in
+    ap (λ it. ended level rest (cond it entry.value found)) is ∙ ended_none path level rest found along.1
+
+-- ---- Links one after the other
+
+-- No child has this link.
+abbrev pub blanks : ℕ → List ℕ
+blanks zero = []
+blanks (suc count) = 0x80 ∷ blanks count
+
+pub each_front : (f g : ℕ → List ℕ) (count : ℕ) → ((n : ℕ) → n < count → f n ≡ g n) → each f count ≡ each g count
+each_front _ _ zero _ = refl
+each_front f g (suc count) all =
+    ap₂ (λ a b. a ++ b) (each_front f g count (λ n small. all n (omega only (small)))) (all count (omega only))
+
+pub blanks_more : (count : ℕ) → blanks count ++ 0x80 ∷ [] ≡ blanks (suc count)
+blanks_more zero = refl
+blanks_more (suc count) = ap (λ it. 0x80 ∷ it) (blanks_more count)
+
+pub each_blank : (f : ℕ → List ℕ) (start count : ℕ) → ((n : ℕ) → start ≤ n → f n ≡ 0x80 ∷ [])
+  → each f (start + count) ≡ each f start ++ blanks count
+each_blank f start zero _ = ap (each f) {x = start + 0} {y = start} (omega only) ∙ sym (append-nil (each f start))
+each_blank f start (suc count) none_there =
+    ap (each f) {x = start + suc count} {y = suc (start + count)} (omega only)
+    ∙ ap₂ (λ a b. a ++ b) (each_blank f start count none_there) (none_there (start + count) (omega only))
+    ∙ append_assoc (each f start) (blanks count) (0x80 ∷ [])
+    ∙ ap (λ it. each f start ++ it) (blanks_more count)

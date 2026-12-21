@@ -1,0 +1,564 @@
+-- Copyright 2026 The alloy-trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The open branches of a builder, and the node that they make when they are closed
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.builder.specs use Builder, Frame, Later, Nibbles, before
+from Rattle.builder.specs.Lemmas.Prefixes use
+    Along, along_append, along_less, along_via, blanks, each_blank, each_front, ended_append, ended_longer, ended_none,
+    prefix_append, prefix_shift, shared_drop, shared_get, shared_part, under_all, under_append, under_none, under_other,
+    under_same
+from Rattle.keccak.specs use keccak256
+from Rattle.rlp.specs use sequence, string
+from Rattle.trie.specs use Entry, child, compact, each, ended, longest, node, prefix, root, shared, under
+from Rattle.trie.specs.Lemmas.Nodes use node_more, node_one
+from Rattle.trie.specs.Lemmas.Order use All, shared_long, shared_self, shared_swap, take_shared
+from native.Bool use eqb, ltb
+from native.List use drop, drop-take, get_elem?, get_or, length, length-append, take
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Closing
+
+abbrev pub leaf_node : (key value : List ℕ) (level : ℕ) → List ℕ
+leaf_node key value level = sequence (string (compact (drop level key) true) ++ string value)
+
+-- The node that starts at `level`, if the branch below it stands at `at`
+abbrev pub stem_node : (key : List ℕ) (level at : ℕ) (encoded : List ℕ) → List ℕ
+stem_node key level at encoded =
+  cond (ltb level at) (sequence (string (compact (take (at - level) (drop level key)) false) ++ child encoded)) encoded
+
+abbrev pub nibble_at : (key : List ℕ) (level : ℕ) → ℕ
+nibble_at key level = get_or key level 0
+
+-- A branch whose last child is this one
+abbrev pub closed : (key : List ℕ) → Frame → (last : List ℕ) → List ℕ
+closed key frame last =
+  sequence (frame.links ++ child last ++ blanks (15 - nibble_at key frame.level) ++ string frame.value)
+
+-- What is closed already: nothing but the last leaf, or a branch and its level
+abbrev pub node_of : (key value : List ℕ) (level : ℕ) → Option (ℕ × List ℕ) → List ℕ
+node_of key value level none = leaf_node key value level
+node_of key value level (some branch) = stem_node key level branch.0 branch.1
+
+abbrev pub hang : (key value : List ℕ) → List Frame → Option (ℕ × List ℕ)
+hang _ _ [] = none
+hang key value (frame ∷ frames) =
+  some (frame.level , closed key frame (node_of key value (suc frame.level) (hang key value frames)))
+
+-- The node for the entries below these branches
+abbrev pub seal : (key value : List ℕ) → List Frame → (level : ℕ) → List ℕ
+seal key value frames level = node_of key value level (hang key value frames)
+
+-- ---- What the branches stand for
+
+-- Each key ends within `fuel` nibbles after `level`.
+abbrev pub Fits : (fuel level : ℕ) → List Entry → Type 0
+Fits fuel level = All (λ (it : Entry). length it.path ≤ fuel + level)
+
+abbrev pub Is : List Entry → (level : ℕ) (encoded : List ℕ) → Type 0
+Is entries level encoded = (fuel : ℕ) → Fits fuel level entries → node fuel entries level ≡ encoded
+
+-- The entries below the first branch, from the first entry on: those for each child before the open one are in the
+-- links, and the open one has the others.
+abbrev pub Good : (key value : List ℕ) → List Frame → (level : ℕ) → List Entry → Type 0
+Good key value [] level entries = (entries ≡ record { path = key; value = value } ∷ []) × (level ≤ length key)
+Good key value (frame ∷ frames) level entries =
+  (level ≤ frame.level) × (frame.level < length key) × (2 ≤ length entries) × (prefix entries frame.level ≡ 0)
+  × Along key frame.level entries
+  × ((inner : ℕ → List ℕ) × (frame.links ≡ each (λ n. child (inner n)) (nibble_at key frame.level))
+      × ((n : ℕ) → n < nibble_at key frame.level → Is (under frame.level n entries) (suc frame.level) (inner n)))
+  × ((n : ℕ) → nibble_at key frame.level < n → under frame.level n entries ≡ [])
+  × (frame.value ≡ ended frame.level entries [])
+  × Good key value frames (suc frame.level) (under frame.level (nibble_at key frame.level) entries)
+
+-- ---- Closing gives the node
+
+fits_under : (fuel level nibble : ℕ) (entries : List Entry) → Fits (suc fuel) level entries
+  → Fits fuel (suc level) (under level nibble entries)
+fits_under _ _ _ [] _ = tt
+fits_under fuel level nibble (entry ∷ rest) fits =
+    keep (ltb level (length entry.path) && eqb (get_or entry.path level 0) nibble)
+      (fits_under fuel level nibble rest fits.1)
+  where
+    keep : (is : Bool) → Fits fuel (suc level) (under level nibble rest)
+      → Fits fuel (suc level) (cond is [ entry ] [] ++ under level nibble rest)
+    keep true later = (omega only (fits.0) , later)
+    keep false later = later
+
+fits_deeper : (fuel level far : ℕ) (entries : List Entry) → level < far → Fits (suc fuel) level entries
+  → Fits fuel far entries
+fits_deeper _ _ _ [] _ _ = tt
+fits_deeper fuel level far (_ ∷ rest) deep fits = (omega only (fits.0, deep) , fits_deeper fuel level far rest deep fits.1)
+
+-- The links in three parts: before the open child, that child, and none after it
+pub each_parts : (f : ℕ → List ℕ) (before one : List ℕ) (at after : ℕ) → each f at ≡ before → f at ≡ one
+  → ((n : ℕ) → at < n → f n ≡ 0x80 ∷ []) → each f (suc at + after) ≡ before ++ one ++ blanks after
+each_parts f before one at after first middle others =
+    each_blank f (suc at) after others ∙ ap₂ (λ a b. (a ++ b) ++ blanks after) first middle
+
+branch_node : (fuel level at : ℕ) (entries : List Entry) (links last value : List ℕ) → 2 ≤ length entries
+  → prefix entries level ≡ 0 → at < 16
+  → each (λ n. child (node fuel (under level n entries) (suc level))) at ≡ links
+  → node fuel (under level at entries) (suc level) ≡ last
+  → ((n : ℕ) → at < n → under level n entries ≡ []) → value ≡ ended level entries []
+  → node (suc fuel) entries level ≡ sequence (links ++ child last ++ blanks (15 - at) ++ string value)
+branch_node _ _ _ [] _ _ _ many _ _ _ _ _ _ = absurd (omega only (many))
+branch_node _ _ _ (_ ∷ []) _ _ _ many _ _ _ _ _ _ = absurd (omega only (many))
+branch_node fuel level at (first ∷ second ∷ rest) links last value many far small before_is last_is after_is value_is =
+    let all : List Entry = first ∷ second ∷ rest in
+    let is : ltb 0 (prefix all level) ≡ false = grind only (far) in
+    let f : ℕ → List ℕ = λ n. child (node fuel (under level n all) (suc level)) in
+    let parts : each f 16 ≡ links ++ child last ++ blanks (15 - at) =
+      ap (each f) {x = 16} {y = suc at + (15 - at)} (omega only (small))
+      ∙ each_parts f links (child last) at (15 - at) before_is (ap child last_is)
+          (λ n more. ap (λ it. child (node fuel it (suc level))) (after_is n more) ∙ blank_child fuel (suc level)) in
+    node_more fuel all level {first = first} many refl
+    ∙ ap (λ it. cond it
+        (sequence (string (compact (take (prefix all level) (drop level first.path)) false)
+          ++ child (node fuel all (level + prefix all level))))
+        (sequence (each f 16 ++ string (ended level all [])))) is
+    ∙ ap₂ (λ a b. sequence (a ++ string b)) parts (sym value_is)
+  where
+    blank_child : (fuel level : ℕ) → child (node fuel [] level) ≡ 0x80 ∷ []
+    blank_child zero _ = refl
+    blank_child (suc _) _ = refl
+
+-- An extension down to a branch, or the branch itself
+stem_is : (key : List ℕ) (level far : ℕ) (entries : List Entry) (encoded : List ℕ) → level ≤ far → 2 ≤ length entries
+  → prefix entries far ≡ 0 → far < length key → Along key far entries → Is entries far encoded
+  → Is entries level (stem_node key level far encoded)
+stem_is _ _ _ [] _ _ many _ _ _ _ = absurd (omega only (many))
+stem_is key level far (first ∷ rest) encoded up many none_shared long along below = λ fuel fits.
+    let cases : (level < far) ⊎ (level ≡ far) = omega only (up) in
+    elim cases [
+        inr same ↦
+          let is : ltb level far ≡ false = grind only (same) in
+          ap (node fuel (first ∷ rest)) same
+          ∙ below fuel (subst (λ n. Fits fuel n (first ∷ rest)) same fits)
+          ∙ sym (ap (λ it. cond it (sequence (string (compact (take (far - level) (drop level key)) false) ++ child encoded))
+              encoded) is)
+      | inl deep ↦ with_fuel fuel fits deep
+    ]
+  where
+    with_fuel : (fuel : ℕ) → Fits fuel level (first ∷ rest) → level < far
+      → node fuel (first ∷ rest) level ≡ stem_node key level far encoded
+    with_fuel zero fits deep = absurd (omega only (fits.0, deep, along.0, shared_long key first.path))
+    with_fuel (suc fuel) fits deep =
+      let is : ltb level far ≡ true = grind only (deep) in
+      let same_start : Along first.path far (first ∷ rest) = along_via key first.path far (first ∷ rest) along.0 along in
+      let all_far : prefix (first ∷ rest) level ≡ far - level =
+        prefix_shift first rest level far up same_start ∙ omega only (none_shared) in
+      let some_far : ltb 0 (far - level) ≡ true = grind only (deep) in
+      let paths : take (far - level) (drop level first.path) ≡ take (far - level) (drop level key) =
+        sym (drop-take level far first.path) ∙ ap (drop level) (sym (take_shared key first.path far along.0))
+        ∙ drop-take level far key in
+      node_more fuel (first ∷ rest) level {first = first} many refl
+      ∙ ap (λ n. cond (ltb 0 n)
+          (sequence (string (compact (take n (drop level first.path)) false) ++ child (node fuel (first ∷ rest) (level + n))))
+          (sequence (each (λ m. child (node fuel (under level m (first ∷ rest)) (suc level))) 16
+            ++ string (ended level (first ∷ rest) [])))) all_far
+      ∙ ap (λ it. cond it
+          (sequence (string (compact (take (far - level) (drop level first.path)) false)
+            ++ child (node fuel (first ∷ rest) (level + (far - level)))))
+          (sequence (each (λ m. child (node fuel (under level m (first ∷ rest)) (suc level))) 16
+            ++ string (ended level (first ∷ rest) [])))) some_far
+      ∙ ap₂ (λ (a b : List ℕ). sequence (string (compact a false) ++ child b)) paths
+          (ap (node fuel (first ∷ rest)) {x = level + (far - level)} {y = far} (omega only (deep))
+            ∙ below fuel (fits_deeper fuel level far (first ∷ rest) deep fits))
+      ∙ sym (ap (λ it. cond it (sequence (string (compact (take (far - level) (drop level key)) false) ++ child encoded))
+          encoded) is)
+
+pub nibbles_get : (key : List ℕ) (n : ℕ) → Nibbles key → get_or key n 0 < 16
+nibbles_get [] zero _ = omega only
+nibbles_get [] (suc _) _ = omega only
+nibbles_get (_ ∷ _) zero each = each.0
+nibbles_get (_ ∷ key) (suc n) each = nibbles_get key n each.1
+
+all_under : (P : Entry → Type 0) (level nibble : ℕ) (entries : List Entry) → All P entries → All P (under level nibble entries)
+all_under _ _ _ [] _ = tt
+all_under P level nibble (entry ∷ rest) each =
+    keep (ltb level (length entry.path) && eqb (get_or entry.path level 0) nibble) (all_under P level nibble rest each.1)
+  where
+    keep : (is : Bool) → All P (under level nibble rest) → All P (cond is [ entry ] [] ++ under level nibble rest)
+    keep true later = (each.0 , later)
+    keep false later = later
+
+-- The last entry is among them.
+pub has_last : (P : Entry → Type 0) (key value : List ℕ) (frames : List Frame) (level : ℕ) (entries : List Entry)
+  → Good key value frames level entries → All P entries → P (record { path = key; value = value })
+has_last P key value [] level entries good each = (subst (All P) good.0 each).0
+has_last P key value (frame ∷ frames) level entries good each =
+    has_last P key value frames (suc frame.level) (under frame.level (nibble_at key frame.level) entries) good.8
+      (all_under P frame.level (nibble_at key frame.level) entries each)
+
+pub sealed : (key value : List ℕ) (frames : List Frame) (level : ℕ) (entries : List Entry) → Nibbles key
+  → Good key value frames level entries → Is entries level (seal key value frames level)
+sealed key value [] level entries _ good = λ fuel _.
+    ap (λ it. node fuel it level) good.0 ∙ node_one fuel (record { path = key; value = value } ∷ []) level level refl refl (inl refl)
+sealed key value (frame ∷ frames) level entries small good =
+    stem_is key level frame.level entries
+      (closed key frame (seal key value frames (suc frame.level))) good.0 good.2 good.3 good.1 good.4
+      (branch (sealed key value frames (suc frame.level) (under frame.level (nibble_at key frame.level) entries) small good.8))
+  where
+    last_child : List ℕ
+    last_child = seal key value frames (suc frame.level)
+    branch : Is (under frame.level (nibble_at key frame.level) entries) (suc frame.level) last_child
+      → Is entries frame.level (closed key frame last_child)
+    branch inner_is zero fits =
+      absurd (omega only (good.1,
+        has_last (λ it. length it.path ≤ 0 + frame.level) key value (frame ∷ frames) level entries good fits))
+    branch inner_is (suc fuel) fits =
+      let at = nibble_at key frame.level in
+      let below : (n : ℕ) → Fits fuel (suc frame.level) (under frame.level n entries) =
+        λ n. fits_under fuel frame.level n entries fits in
+      let inner = good.5 in
+      let first : each (λ n. child (node fuel (under frame.level n entries) (suc frame.level))) at ≡ frame.links =
+        each_front (λ n. child (node fuel (under frame.level n entries) (suc frame.level))) (λ n. child (inner.0 n)) at
+          (λ n less. ap child (inner.2 n less fuel (below n)))
+        ∙ sym inner.1 in
+      branch_node fuel frame.level at entries frame.links last_child frame.value good.2 good.3
+        (nibbles_get key frame.level small) first (inner_is fuel (below at)) good.6 good.7
+
+-- ---- One more entry
+
+mod _ (key value next more : List ℕ) where
+  -- What the open branch at `at` gets, now that its next child is another one
+  abbrev pub joined_links : (links : List ℕ) (frames : List Frame) (at : ℕ) → List ℕ
+  joined_links links frames at =
+    links ++ child (seal key value frames (suc at)) ++ blanks (nibble_at next at - suc (nibble_at key at))
+
+  -- A new branch where the two keys part, below which `frames` are closed
+  abbrev pub child_frame : (frames : List Frame) (at : ℕ) → Frame
+  child_frame frames at = record { level = at; links = joined_links (blanks (nibble_at key at)) frames at; value = [] }
+
+  -- A new branch where the old key ends
+  abbrev pub value_frame : (at : ℕ) → Frame
+  value_frame at = record { level = at; links = blanks (nibble_at next at); value = value }
+
+  abbrev pub fresh : (frames : List Frame) (at : ℕ) → Frame
+  fresh frames at = cond (ltb at (length key)) (child_frame frames at) (value_frame at)
+
+  abbrev pub insert : List Frame → (at : ℕ) → List Frame
+  insert [] at = fresh [] at ∷ []
+  insert (frame ∷ frames) at =
+    cond (ltb frame.level at) (frame ∷ insert frames at)
+      (cond (eqb frame.level at)
+        (record { level = at; links = joined_links frame.links frames at; value = frame.value } ∷ [])
+        (fresh (frame ∷ frames) at ∷ []))
+
+  abbrev pub old_entry : Entry
+  old_entry = record { path = key; value = value }
+
+  abbrev pub new_entry : Entry
+  new_entry = record { path = next; value = more }
+
+  -- How the keys part: the old one ends, or it has a smaller nibble there.
+  abbrev pub Parts : (at : ℕ) → Type 0
+  Parts at =
+    (shared key next ≡ at) × (at < length next)
+    × ((at ≡ length key) ⊎ ((at < length key) × (nibble_at key at < nibble_at next at)))
+
+  size_append : (entries : List Entry) → length (entries ++ new_entry ∷ []) ≡ length entries + 1
+  size_append entries = length-append entries (new_entry ∷ [])
+
+  empty_is : (level : ℕ) (entries : List Entry) → entries ≡ [] → Is entries level (string [])
+  empty_is level entries none_there zero _ = ap (λ it. node zero it level) none_there
+  empty_is level entries none_there (suc fuel) _ = ap (λ it. node (suc fuel) it level) none_there
+
+  prefix_none : (level : ℕ) (entries : List Entry) → 1 ≤ length entries → prefix entries level ≡ 0
+    → prefix (entries ++ new_entry ∷ []) level ≡ 0
+  prefix_none _ [] some_entry _ = absurd (omega only (some_entry))
+  prefix_none level (first ∷ rest) _ is = omega only (prefix_append first rest new_entry level, is)
+
+  -- The new child, which has just the new entry
+  opened : (at : ℕ) (entries : List Entry) → at < length next → under at (nibble_at next at) entries ≡ []
+    → Good next more [] (suc at) (under at (nibble_at next at) (entries ++ new_entry ∷ []))
+  opened at entries long none_there =
+    ( under_append at (nibble_at next at) entries (new_entry ∷ [])
+      ∙ ap₂ (λ (a b : List Entry). a ++ b) none_there (under_same at (nibble_at next at) new_entry long refl)
+    , long )
+
+  under_kept : (at n : ℕ) (entries : List Entry) → ¬ (nibble_at next at ≡ n)
+    → under at n (entries ++ new_entry ∷ []) ≡ under at n entries
+  under_kept at n entries other =
+    under_append at n entries (new_entry ∷ []) ∙ ap (λ it. under at n entries ++ it) (under_other at n new_entry other)
+    ∙ append-nil (under at n entries)
+
+  -- The children before the new one: those before the old one, that one, and none after it
+  abbrev children : (inner : ℕ → List ℕ) (one : List ℕ) (at : ℕ) → ℕ → List ℕ
+  children inner one at n = cond (ltb n at) (inner n) (cond (eqb n at) one (string []))
+
+  children_links : (inner : ℕ → List ℕ) (one : List ℕ) (at to : ℕ) → at < to
+    → (each (λ n. child (inner n)) at ++ child one) ++ blanks (to - suc at)
+      ≡ each (λ n. child (children inner one at n)) to
+  children_links inner one at to less =
+    sym (ap (each (λ n. child (children inner one at n))) {x = to} {y = suc at + (to - suc at)} (omega only (less))
+      ∙ each_parts (λ n. child (children inner one at n)) (each (λ n. child (inner n)) at) (child one) at (to - suc at)
+          (each_front (λ n. child (children inner one at n)) (λ n. child (inner n)) at
+            (λ n small.
+              let is : ltb n at ≡ true = grind only (small) in
+              ap (λ it. child (cond it (inner n) (cond (eqb n at) one (string [])))) is))
+          (let is : ltb at at ≡ false = grind only in
+            let same : eqb at at ≡ true = grind only in
+            ap₂ (λ a b. child (cond a (inner at) (cond b one (string [])))) is same)
+          (λ n large.
+            let is : ltb n at ≡ false = grind only (large) in
+            let other : eqb n at ≡ false = grind only (large) in
+            ap₂ (λ a b. child (cond a (inner n) (cond b one (string [])))) is other))
+
+  children_are : (inner : ℕ → List ℕ) (one : List ℕ) (level at to : ℕ) (entries : List Entry) → at < to
+    → to ≡ nibble_at next level
+    → ((n : ℕ) → n < at → Is (under level n entries) (suc level) (inner n))
+    → Is (under level at entries) (suc level) one → ((n : ℕ) → at < n → under level n entries ≡ [])
+    → (n : ℕ) → n < to → Is (under level n (entries ++ new_entry ∷ [])) (suc level) (children inner one at n)
+  children_are inner one level at to entries less to_is first middle none_there n small =
+    let kept : under level n (entries ++ new_entry ∷ []) ≡ under level n entries =
+      under_kept level n entries (λ same. omega only (same, to_is, small)) in
+    subst (λ it. Is it (suc level) (children inner one at n)) (sym kept)
+      (let cases : (n < at) ⊎ (n ≡ at) ⊎ (at < n) = omega in
+        elim cases [
+            inl below ↦
+              let is : ltb n at ≡ true = grind only (below) in
+              subst (Is (under level n entries) (suc level))
+                (sym (ap (λ it. cond it (inner n) (cond (eqb n at) one (string []))) is)) (first n below)
+          | inr (inl same) ↦
+              let is : ltb n at ≡ false = grind only (same) in
+              let here : eqb n at ≡ true = grind only (same) in
+              subst (Is (under level n entries) (suc level))
+                (sym (ap₂ (λ a b. cond a (inner n) (cond b one (string []))) is here))
+                (subst (λ m. Is (under level m entries) (suc level) one) (sym same) middle)
+          | inr (inr above) ↦
+              let is : ltb n at ≡ false = grind only (above) in
+              let other : eqb n at ≡ false = grind only (above) in
+              subst (Is (under level n entries) (suc level))
+                (sym (ap₂ (λ a b. cond a (inner n) (cond b one (string []))) is other))
+                (empty_is (suc level) (under level n entries) (none_there n above))
+        ])
+
+  each_empty : (count : ℕ) → each (λ _. child (string [])) count ≡ blanks count
+  each_empty count =
+    ap (each (λ _. child (string []))) {x = count} {y = 0 + count} (omega only)
+    ∙ each_blank (λ _. child (string [])) 0 count (λ _ _. refl)
+
+  -- The branch where the keys part, whose open child was `one`
+  part_here : (level at : ℕ) (entries : List Entry) (links one held : List ℕ) (inner : ℕ → List ℕ) → level ≤ at
+    → Parts at → nibble_at key at < nibble_at next at → 1 ≤ length entries
+    → prefix (entries ++ new_entry ∷ []) at ≡ 0 → Along key at entries
+    → links ≡ each (λ n. child (inner n)) (nibble_at key at)
+    → ((n : ℕ) → n < nibble_at key at → Is (under at n entries) (suc at) (inner n))
+    → Is (under at (nibble_at key at) entries) (suc at) one
+    → ((n : ℕ) → nibble_at key at < n → under at n entries ≡ [])
+    → held ≡ ended at entries []
+    → Good next more
+        (record { level = at; links = links ++ child one ++ blanks (nibble_at next at - suc (nibble_at key at)); value = held }
+          ∷ []) level (entries ++ new_entry ∷ [])
+  part_here level at entries links one held inner up parts less some_entry far along links_are first middle none_there held_is =
+    let to = nibble_at next at in
+    let from = nibble_at key at in
+    ( up , parts.1 , omega only (some_entry, size_append entries) , far
+    , along_append next at entries (new_entry ∷ [])
+        (along_via key next at entries (omega only (parts.0)) along)
+        (omega only (shared_self next, parts.1) , tt)
+    , ( children inner one from
+      , ap (λ it. (it ++ child one) ++ blanks (to - suc from)) links_are ∙ children_links inner one from to less
+      , children_are inner one at from to entries less refl first middle none_there )
+    , (λ n large.
+        under_kept at n entries (λ same. omega only (same, large)) ∙ none_there n (omega only (large, less)))
+    , held_is ∙ sym (ended_append at entries (new_entry ∷ []) []
+        ∙ ended_longer at new_entry (ended at entries []) parts.1)
+    , opened at entries parts.1 (none_there to less) )
+
+  parts_far : (first : Entry) (rest : List Entry) (at : ℕ) → shared first.path next ≡ at
+    → prefix ((first ∷ rest) ++ new_entry ∷ []) at ≡ 0
+  parts_far first rest at is =
+    omega only (prefix_append first rest new_entry at, shared_drop at first.path next (omega only (is)), is)
+
+  -- All entries before the new one are in one child.
+  fresh_child : (level at : ℕ) (frames : List Frame) (entries : List Entry) → level ≤ at
+    → Parts at → nibble_at key at < nibble_at next at → 1 ≤ length entries → Along key (suc at) entries
+    → Is entries (suc at) (seal key value frames (suc at))
+    → Good next more (child_frame frames at ∷ []) level (entries ++ new_entry ∷ [])
+  fresh_child _ _ _ [] _ _ _ some_entry _ _ = absurd (omega only (some_entry))
+  fresh_child level at frames (first ∷ rest) up parts less some_entry along below =
+    let entries : List Entry = first ∷ rest in
+    let from = nibble_at key at in
+    part_here level at entries (blanks from) (seal key value frames (suc at)) [] (λ _. string []) up parts less some_entry
+      (parts_far first rest at (shared_part key first.path next at (omega only (along.0)) parts.0))
+      (along_less key at (suc at) entries (omega only) along)
+      (sym (each_empty from))
+      (λ n small. empty_is (suc at) (under at n entries)
+        (under_none key at n entries along (λ same. omega only (same, small))))
+      (subst (λ it. Is it (suc at) (seal key value frames (suc at))) (sym (under_all key at entries along)) below)
+      (λ n large. under_none key at n entries along (λ same. omega only (same, large)))
+      (sym (ended_none key at entries [] along))
+
+  -- The old key ends at the new branch.
+  fresh_value : (level at : ℕ) → level ≤ at → at ≡ length key → Parts at
+    → Good next more (value_frame at ∷ []) level (old_entry ∷ new_entry ∷ [])
+  fresh_value level at up ends parts =
+    let to = nibble_at next at in
+    let over : (n : ℕ) → under at n (old_entry ∷ []) ≡ [] =
+      λ n.
+        let is : ltb at (length key) ≡ false = grind only (ends) in
+        ap (λ it. cond (it && eqb (get_or key at 0) n) [ old_entry ] [] ++ []) is in
+    let long : eqb (length next) at ≡ false = grind only (parts.1) in
+    let here : eqb (length key) at ≡ true = grind only (ends) in
+    ( up , parts.1 , omega only
+    , parts_far old_entry [] at parts.0
+    , ( omega only (shared_swap next key, parts.0) , ( omega only (shared_self next, parts.1) , tt ) )
+    , ( (λ _. string []) , sym (each_empty to)
+      , λ n small.
+          empty_is (suc at) (under at n (old_entry ∷ new_entry ∷ []))
+            (under_kept at n (old_entry ∷ []) (λ same. omega only (same, small)) ∙ over n) )
+    , (λ n large. under_kept at n (old_entry ∷ []) (λ same. omega only (same, large)) ∙ over n)
+    , sym (ap₂ (λ a b. cond a more (cond b value [])) long here)
+    , opened at (old_entry ∷ []) parts.1 (over to) )
+
+  -- The branch is above the place where the keys part.
+  kept_frame : (frame : Frame) (frames after : List Frame) (level at : ℕ) (entries : List Entry) → Parts at
+    → frame.level < at → Good key value (frame ∷ frames) level entries
+    → Good next more after (suc frame.level) (under frame.level (nibble_at key frame.level) entries ++ new_entry ∷ [])
+    → Good next more (frame ∷ after) level (entries ++ new_entry ∷ [])
+  kept_frame frame frames after level at entries parts above good inside =
+    let same : nibble_at key frame.level ≡ nibble_at next frame.level =
+      shared_get frame.level key next (omega only (parts.0, above)) in
+    let long : frame.level < length next = omega only (parts.1, above) in
+    let inner = good.5 in
+    ( good.0 , long , omega only (good.2, size_append entries)
+    , prefix_none frame.level entries (omega only (good.2)) good.3
+    , along_append next frame.level entries (new_entry ∷ [])
+        (along_via key next frame.level entries (omega only (parts.0, above)) good.4)
+        (omega only (shared_self next, long) , tt)
+    , ( inner.0 , inner.1 ∙ ap (each (λ n. child (inner.0 n))) same
+      , λ n small.
+          subst (λ it. Is it (suc frame.level) (inner.0 n))
+            (sym (under_kept frame.level n entries (λ is. omega only (is, small))))
+            (inner.2 n (omega only (small, same))) )
+    , (λ n large.
+        under_kept frame.level n entries (λ is. omega only (is, large)) ∙ good.6 n (omega only (large, same)))
+    , good.7 ∙ sym (ended_append frame.level entries (new_entry ∷ []) []
+        ∙ ended_longer frame.level new_entry (ended frame.level entries []) long)
+    , subst (Good next more after (suc frame.level))
+        (sym (under_append frame.level (nibble_at next frame.level) entries (new_entry ∷ [])
+          ∙ ap₂ (λ (a b : List Entry). a ++ b)
+              (ap (λ n. under frame.level n entries) (sym same))
+              (under_same frame.level (nibble_at next frame.level) new_entry long refl)))
+        inside )
+
+  pub inserted : (frames : List Frame) (level at : ℕ) (entries : List Entry) → Nibbles key → level ≤ at → Parts at
+    → Good key value frames level entries → Good next more (insert frames at) level (entries ++ new_entry ∷ [])
+  inserted [] level at entries small up parts good =
+    subst (λ (it : List Entry). Good next more (fresh [] at ∷ []) level (it ++ new_entry ∷ [])) (sym good.0)
+      (elim parts.2 [
+          inl ends ↦
+            let is : ltb at (length key) ≡ false = grind only (ends) in
+            subst (λ it. Good next more (cond it (child_frame [] at) (value_frame at) ∷ []) level (old_entry ∷ new_entry ∷ []))
+              (sym is) (fresh_value level at up ends parts)
+        | inr on ↦
+            let is : ltb at (length key) ≡ true = grind only (on.0) in
+            subst (λ it. Good next more (cond it (child_frame [] at) (value_frame at) ∷ []) level (old_entry ∷ new_entry ∷ []))
+              (sym is)
+              (fresh_child level at [] (old_entry ∷ []) up parts on.1 (omega only)
+                (omega only (shared_self key, on.0) , tt)
+                (sealed key value [] (suc at) (old_entry ∷ []) small (refl , on.0)))
+      ])
+  inserted (frame ∷ frames) level at entries small up parts good =
+    let cases : (frame.level < at) ⊎ (frame.level ≡ at) ⊎ (at < frame.level) = omega in
+    elim cases [
+        inl above ↦
+          let is : ltb frame.level at ≡ true = grind only (above) in
+          subst (λ it. Good next more
+              (cond it (frame ∷ insert frames at)
+                (cond (eqb frame.level at)
+                  (record { level = at; links = joined_links frame.links frames at; value = frame.value } ∷ [])
+                  (fresh (frame ∷ frames) at ∷ []))) level (entries ++ new_entry ∷ []))
+            (sym is)
+            (kept_frame frame frames (insert frames at) level at entries parts above good
+              (inserted frames (suc frame.level) at (under frame.level (nibble_at key frame.level) entries) small above parts
+                good.8))
+      | inr (inl same) ↦
+          let is : ltb frame.level at ≡ false = grind only (same) in
+          let here : eqb frame.level at ≡ true = grind only (same) in
+          subst (λ it. Good next more
+              (cond it (frame ∷ insert frames at)
+                (cond (eqb frame.level at)
+                  (record { level = at; links = joined_links frame.links frames at; value = frame.value } ∷ [])
+                  (fresh (frame ∷ frames) at ∷ []))) level (entries ++ new_entry ∷ []))
+            (sym is)
+            (subst (λ it. Good next more
+                (cond it (record { level = at; links = joined_links frame.links frames at; value = frame.value } ∷ [])
+                  (fresh (frame ∷ frames) at ∷ [])) level (entries ++ new_entry ∷ []))
+              (sym here) (at_frame same))
+      | inr (inr below) ↦
+          let is : ltb frame.level at ≡ false = grind only (below) in
+          let here : eqb frame.level at ≡ false = grind only (below) in
+          let long : ltb at (length key) ≡ true = grind only (below, good.1) in
+          subst (λ it. Good next more
+              (cond it (frame ∷ insert frames at)
+                (cond (eqb frame.level at)
+                  (record { level = at; links = joined_links frame.links frames at; value = frame.value } ∷ [])
+                  (fresh (frame ∷ frames) at ∷ []))) level (entries ++ new_entry ∷ []))
+            (sym is)
+            (subst (λ it. Good next more
+                (cond it (record { level = at; links = joined_links frame.links frames at; value = frame.value } ∷ [])
+                  (fresh (frame ∷ frames) at ∷ [])) level (entries ++ new_entry ∷ []))
+              (sym here)
+              (subst (λ it. Good next more (cond it (child_frame (frame ∷ frames) at) (value_frame at) ∷ []) level
+                  (entries ++ new_entry ∷ []))
+                (sym long) (above_frame below)))
+    ]
+    where
+      less : at < length key → nibble_at key at < nibble_at next at
+      less long = elim parts.2 [ inl ends ↦ absurd (omega only (ends, long)) | inr on ↦ on.1 ]
+
+      at_frame : frame.level ≡ at
+        → Good next more (record { level = at; links = joined_links frame.links frames at; value = frame.value } ∷ []) level
+            (entries ++ new_entry ∷ [])
+      at_frame same =
+        subst (λ n. Good next more
+            (record { level = n; links = joined_links frame.links frames n; value = frame.value } ∷ []) level
+            (entries ++ new_entry ∷ []))
+          same
+          (part_here level frame.level entries frame.links (seal key value frames (suc frame.level)) frame.value (good.5).0
+            good.0 (subst Parts (sym same) parts)
+            (subst (λ n. nibble_at key n < nibble_at next n) (sym same) (less (omega only (same, good.1))))
+            (omega only (good.2)) (prefix_none frame.level entries (omega only (good.2)) good.3) good.4 (good.5).1 (good.5).2
+            (sealed key value frames (suc frame.level) (under frame.level (nibble_at key frame.level) entries) small good.8)
+            good.6 good.7)
+
+      above_frame : at < frame.level
+        → Good next more (child_frame (frame ∷ frames) at ∷ []) level (entries ++ new_entry ∷ [])
+      above_frame below =
+        fresh_child level at (frame ∷ frames) entries up parts (less (omega only (below, good.1))) (omega only (good.2))
+          (along_less key (suc at) frame.level entries below good.4)
+          (sealed key value (frame ∷ frames) (suc at) entries small
+            (below , good.1 , good.2 , good.3 , good.4 , good.5 , good.6 , good.7 , good.8))
+
+-- ---- Which keys come later
+
+-- A key that comes after another one goes on from it, or has a larger nibble where they part.
+pub before_parts : (key value next more : List ℕ) → before key next ≡ true → Parts key value next more (shared key next)
+before_parts _ _ [] _ late = absurd (grind only (late))
+before_parts [] _ (_ ∷ _) _ _ = (refl , omega only , inl refl)
+before_parts (x ∷ key) value (y ∷ next) more late =
+    let rest = split (eqb x y) refl late (before_parts key value next more) in
+    ( refl , rest.0 , rest.1 )
+  where
+    Rest : ℕ → Type 0
+    Rest at =
+      (at < suc (length next))
+      × ((at ≡ suc (length key)) ⊎ ((at < suc (length key)) × (nibble_at (x ∷ key) at < nibble_at (y ∷ next) at)))
+    split : (is : Bool) → eqb x y ≡ is → (ltb x y || is && before key next) ≡ true
+      → (before key next ≡ true → Parts key value next more (shared key next)) → Rest (cond is (suc (shared key next)) 0)
+    split true is late inside =
+      let after = inside (grind only (is, late)) in
+      ( omega only (after.1)
+      , elim after.2 [ inl ends ↦ inl (ap suc ends) | inr on ↦ inr (omega only (on.0) , on.1) ] )
+    split false _ late _ =
+      let less : x < y = grind only (late) in
+      ( omega only , inr (omega only , less) )

@@ -1,0 +1,249 @@
+-- Copyright 2026 The alloy-trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the functions of a builder need
+
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.builder.specs use Builder, Frame, Later, Nested, Nibbles, before
+from Rattle.builder.specs.Builds use Holds
+from Rattle.builder.specs.Lemmas.Frames use
+    Fits, Good, Parts, before_parts, child_frame, closed, fresh, hang, has_last, insert, inserted, joined_links, nibble_at, node_of, seal,
+    sealed, value_frame
+from Rattle.builder.specs.Lemmas.Prefixes use blanks
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.keccak.specs use keccak256
+from Rattle.trie.specs use Entry, longest, node, root, shared
+from Rattle.trie.specs.Lemmas.Order use All
+from native.Bool use eqb, ltb
+from native.List use drop, drop_of_length-le, get_elem?, get_or, length, take
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some, some-injective
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The order of keys
+
+pub before_via : (a b c : List ℕ) → before a b ≡ true → before b c ≡ true → before a c ≡ true
+before_via _ [] _ one _ = absurd (grind only (one))
+before_via _ (_ ∷ _) [] _ two = absurd (grind only (two))
+before_via [] (_ ∷ _) (_ ∷ _) _ _ = refl
+before_via (x ∷ a) (y ∷ b) (z ∷ c) one two = grind only (one, two, before_via a b c)
+
+pub later_all : (key next : List ℕ) (entries : List Entry) → before key next ≡ true
+  → All (λ (it : Entry). (before it.path key ≡ true) ⊎ (it.path ≡ key)) entries → Later entries next
+later_all _ _ [] _ _ = tt
+later_all key next (entry ∷ rest) late all =
+    ( elim all.0 [
+          inl one ↦ before_via entry.path key next one late
+        | inr same ↦ ap (λ it. before it next) same ∙ late
+      ]
+    , later_all key next rest late all.1 )
+
+pub later_last : (next key value : List ℕ) (frames : List Frame) (level : ℕ) (entries : List Entry)
+  → Good key value frames level entries → Later entries next → before key next ≡ true
+later_last next key value frames level entries good later =
+    has_last (λ it. before it.path next ≡ true) key value frames level entries good (as_all entries later)
+  where
+    as_all : (entries : List Entry) → Later entries next → All (λ (it : Entry). before it.path next ≡ true) entries
+    as_all [] _ = tt
+    as_all (_ ∷ rest) later = (later.0 , as_all rest later.1)
+
+pub upto_next : (next value : List ℕ) (entries : List Entry) → Later entries next
+  → All (λ (it : Entry). (before it.path next ≡ true) ⊎ (it.path ≡ next))
+      (entries ++ record { path = next; value = value } ∷ [])
+upto_next _ _ [] _ = (inr refl , tt)
+upto_next next value (_ ∷ rest) later = (inl later.0 , upto_next next value rest later.1)
+
+-- ---- The root
+
+pub fits_longest : (entries : List Entry) (found : ℕ)
+  → (found ≤ longest entries found) × Fits (longest entries found) 0 entries
+fits_longest [] _ = (omega only , tt)
+fits_longest (entry ∷ rest) found =
+    let later = fits_longest rest (max found (length entry.path)) in
+    ( omega only (later.0) , (omega only (later.0) , later.1) )
+
+-- ---- The branches stay in order.
+
+pub nested_insert : (key value next more : List ℕ) (frames : List Frame) (from at : ℕ) → Nested key from frames → from ≤ at
+  → Parts key value next more at → Nested next from (insert key value next more frames at)
+nested_insert key value next more [] from at _ up parts =
+    fresh_nested (ltb at (length key))
+  where
+    fresh_nested : (is : Bool)
+      → Nested next from (cond is (child_frame key value next more [] at) (value_frame key value next more at) ∷ [])
+    fresh_nested true = (up , parts.1 , parts.1)
+    fresh_nested false = (up , parts.1 , parts.1)
+nested_insert key value next more (frame ∷ frames) from at nested up parts =
+    split (ltb frame.level at) refl (eqb frame.level at) (ltb at (length key))
+      (λ low. nested_insert key value next more frames (suc frame.level) at nested.2 low parts)
+  where
+    split : (low : Bool) → ltb frame.level at ≡ low → (here long : Bool)
+      → (frame.level < at → Nested next (suc frame.level) (insert key value next more frames at))
+      → Nested next from
+          (cond low (frame ∷ insert key value next more frames at)
+            (cond here
+              (record { level = at; links = joined_links key value next more frame.links frames at; value = frame.value } ∷ [])
+              (cond long (child_frame key value next more (frame ∷ frames) at) (value_frame key value next more at) ∷ [])))
+    split true is _ _ later =
+      let low : frame.level < at = grind only (is) in
+      (nested.0 , omega only (low, parts.1) , later low)
+    split false _ true _ _ = (up , parts.1 , parts.1)
+    split false _ false true _ = (up , parts.1 , parts.1)
+    split false _ false false _ = (up , parts.1 , parts.1)
+
+-- ---- Steps of the loops
+
+pub before_at : (a b : List ℕ) (i : ℕ) {x y : ℕ} → get_elem? a i ≡ some x → get_elem? b i ≡ some y
+  → before (drop i a) (drop i b) ≡ (ltb x y || eqb x y && before (drop (i + 1) a) (drop (i + 1) b))
+before_at a b i one two =
+    ap₂ before (drop_next a i one) (drop_next b i two)
+
+pub before_end : (a b : List ℕ) (i : ℕ) → (length a ≤ i) ⊎ (length b ≤ i)
+  → i ≤ length a → i ≤ length b → before (drop i a) (drop i b) ≡ ltb i (length b)
+before_end [] [] zero _ _ _ = refl
+before_end [] (_ ∷ _) zero _ _ _ = grind only
+before_end (_ ∷ _) [] zero _ _ _ = refl
+before_end (_ ∷ _) (_ ∷ _) zero ends _ _ = absurd (omega only (ends))
+before_end [] _ (suc _) _ up _ = absurd (omega only (up))
+before_end (_ ∷ _) [] (suc _) _ _ up = absurd (omega only (up))
+before_end (_ ∷ a) (_ ∷ b) (suc i) ends one two =
+    let less : ltb i (length b) ≡ ltb (suc i) (suc (length b)) = grind only in
+    before_end a b i (omega only (ends)) (omega only (one)) (omega only (two)) ∙ less
+
+pub nested_at : (key : List ℕ) (from : ℕ) (frames : List Frame) (i : ℕ) {frame : Frame} → Nested key from frames
+  → get_elem? frames i ≡ some frame
+  → (from ≤ frame.level) × (frame.level < length key) × Nested key (suc frame.level) (drop (i + 1) frames)
+nested_at _ _ [] _ _ at = absurd (grind only (at))
+nested_at key from (first ∷ rest) zero nested at =
+    subst (λ (it : Frame). (from ≤ it.level) × (it.level < length key) × Nested key (suc it.level) rest)
+      (some-injective _ _ at) nested
+nested_at key from (first ∷ rest) (suc i) {frame} nested at =
+    let later = nested_at key (suc first.level) rest i nested.2 at in
+    ( omega only (nested.0, later.0) , later.1
+    , subst (λ n. Nested key (suc frame.level) (drop n (first ∷ rest))) {x = suc (i + 1)} (omega only) later.2 )
+
+pub hang_fits : (key value : List ℕ) (from : ℕ) (frames : List Frame) → Nested key from frames
+  → (it : ℕ × List ℕ) → hang key value frames ≡ some it → (from ≤ it.0) × (it.0 ≤ length key)
+hang_fits _ _ _ [] _ it is = absurd (grind only (is))
+hang_fits key value from (frame ∷ frames) nested it is =
+    let same : frame.level ≡ it.0 = ap (λ (found : ℕ × List ℕ). found.0) (some-injective _ _ is) in
+    (omega only (same, nested.0) , omega only (same, nested.1))
+
+pub hang_at : (key value : List ℕ) (frames : List Frame) (i : ℕ) {frame : Frame} → get_elem? frames i ≡ some frame
+  → hang key value (drop i frames)
+    ≡ some (frame.level , closed key frame (node_of key value (suc frame.level) (hang key value (drop (i + 1) frames))))
+hang_at key value frames i at = ap (hang key value) (drop_next frames i at)
+
+mod _ (key value next : List ℕ) where
+  pub insert_past : (frames : List Frame) (i at : ℕ) {frame : Frame} → get_elem? frames i ≡ some frame → frame.level < at
+    → insert key value next [] (drop i frames) at ≡ frame ∷ insert key value next [] (drop (i + 1) frames) at
+  insert_past frames i at {frame} found low =
+    let is : ltb frame.level at ≡ true = grind only (low) in
+    ap (λ it. insert key value next [] it at) (drop_next frames i found)
+    ∙ ap (λ it. cond it (frame ∷ insert key value next [] (drop (i + 1) frames) at)
+        (cond (eqb frame.level at)
+          (record { level = at; links = joined_links key value next [] frame.links (drop (i + 1) frames) at; value = frame.value }
+            ∷ [])
+          (fresh key value next [] (frame ∷ drop (i + 1) frames) at ∷ []))) is
+
+  pub insert_here : (frames : List Frame) (i at : ℕ) {frame : Frame} → get_elem? frames i ≡ some frame → frame.level ≡ at
+    → insert key value next [] (drop i frames) at
+      ≡ record { level = at; links = joined_links key value next [] frame.links (drop (i + 1) frames) at; value = frame.value }
+        ∷ []
+  insert_here frames i at {frame} found same =
+    let is : ltb frame.level at ≡ false = grind only (same) in
+    let here : eqb frame.level at ≡ true = grind only (same) in
+    ap (λ it. insert key value next [] it at) (drop_next frames i found)
+    ∙ ap₂ (λ a b. cond a (frame ∷ insert key value next [] (drop (i + 1) frames) at)
+        (cond b
+          (record { level = at; links = joined_links key value next [] frame.links (drop (i + 1) frames) at; value = frame.value }
+            ∷ [])
+          (fresh key value next [] (frame ∷ drop (i + 1) frames) at ∷ []))) is here
+
+  pub insert_above : (frames : List Frame) (i at : ℕ) {frame : Frame} → get_elem? frames i ≡ some frame → at < frame.level
+    → insert key value next [] (drop i frames) at ≡ fresh key value next [] (drop i frames) at ∷ []
+  insert_above frames i at {frame} found high =
+    let is : ltb frame.level at ≡ false = grind only (high) in
+    let here : eqb frame.level at ≡ false = grind only (high) in
+    let front = drop_next frames i found in
+    ap (λ it. insert key value next [] it at) front
+    ∙ ap₂ (λ a b. cond a (frame ∷ insert key value next [] (drop (i + 1) frames) at)
+        (cond b
+          (record { level = at; links = joined_links key value next [] frame.links (drop (i + 1) frames) at; value = frame.value }
+            ∷ [])
+          (fresh key value next [] (frame ∷ drop (i + 1) frames) at ∷ []))) is here
+    ∙ ap (λ it. fresh key value next [] it at ∷ []) (sym front)
+
+  pub insert_end : (frames : List Frame) (i at : ℕ) → length frames ≤ i
+    → insert key value next [] (drop i frames) at ≡ fresh key value next [] (drop i frames) at ∷ []
+  insert_end frames i at all =
+    let none_left : drop i frames ≡ [] = drop_of_length-le frames all in
+    ap (λ it. insert key value next [] it at) none_left ∙ sym (ap (λ it. fresh key value next [] it at ∷ []) none_left)
+
+  -- What the loop has found when it ends: no branch at `at` or below, or the first of these
+  abbrev pub Reached : (frames : List Frame) (i at : ℕ) → Type 0
+  Reached frames i at = (length frames ≤ i) ⊎ ((frame : Frame) × (get_elem? frames i ≡ some frame) × (at ≤ frame.level))
+
+  -- If there is none at `at`, a new one goes there.
+  pub insert_fresh : (frames : List Frame) (i at : ℕ) → Nested key 0 frames → Reached frames i at
+    → ((frame : Frame) → get_elem? frames i ≡ some frame → ¬ (frame.level ≡ at))
+    → insert key value next [] (drop i frames) at ≡ fresh key value next [] (drop i frames) at ∷ []
+  insert_fresh frames i at nested reached other = elim reached [
+        inl all ↦ insert_end frames i at all
+      | inr found ↦ insert_above frames i at found.1 (omega only (found.2, other found.0 found.1))
+    ]
+
+  pub nested_from : (frames : List Frame) (i at : ℕ) → at < length key → Nested key 0 frames → Reached frames i at
+    → ((frame : Frame) → get_elem? frames i ≡ some frame → ¬ (frame.level ≡ at))
+    → Nested key (at + 1) (drop i frames)
+  nested_from frames i at long nested reached other = elim reached [
+        inl all ↦ subst (Nested key (at + 1)) (sym (drop_of_length-le frames all)) (omega only (long))
+      | inr found ↦
+          let there = nested_at key 0 frames i nested found.1 in
+          subst (Nested key (at + 1)) (sym (drop_next frames i found.1))
+            (omega only (found.2, other found.0 found.1) , there.1 , there.2)
+    ]
+
+-- ---- What a builder holds after one more entry
+
+pub no_frames : (key : List ℕ) (frames : List Frame) → key ≡ [] → Nested key 0 frames → frames ≡ []
+no_frames _ [] _ _ = refl
+no_frames key (frame ∷ _) is nested = absurd (omega only (nested.1, ap length is))
+
+-- The next value plays no part in the branches.
+insert_any : (key value next more : List ℕ) (frames : List Frame) (at : ℕ)
+  → insert key value next more frames at ≡ insert key value next [] frames at
+insert_any _ _ _ _ [] _ = refl
+insert_any key value next more (frame ∷ frames) at =
+    ap (λ it. cond (ltb frame.level at) (frame ∷ it)
+        (cond (eqb frame.level at)
+          (record { level = at; links = joined_links key value next [] frame.links frames at; value = frame.value } ∷ [])
+          (fresh key value next [] (frame ∷ frames) at ∷ [])))
+      (insert_any key value next more frames at)
+
+pub holds_first : (next more : List ℕ)
+  → Holds true (record { started = true; key = next; value = more; frames = [] }) (record { path = next; value = more } ∷ [])
+holds_first _ _ = ((refl , omega only) , (inr refl , tt))
+
+pub holds_next : (key value next more : List ℕ) (frames : List Frame) (entries : List Entry) → Nibbles key
+  → before key next ≡ true → Holds true (record { started = true; key = key; value = value; frames = frames }) entries
+  → Holds true
+      (record { started = true; key = next; value = more; frames = insert key value next [] frames (shared key next) })
+      (entries ++ record { path = next; value = more } ∷ [])
+    × Later entries next
+holds_next key value next more frames entries small late holds =
+    let later : Later entries next = later_all key next entries late holds.1 in
+    ( ( subst (λ it. Good next more it 0 (entries ++ record { path = next; value = more } ∷ []))
+          (insert_any key value next more frames (shared key next))
+          (inserted key value next more frames 0 (shared key next) entries small (omega only)
+            (before_parts key value next more late) holds.0)
+      , upto_next next more entries later )
+    , later )
+
+pub holds_root : (key value : List ℕ) (frames : List Frame) (entries : List Entry) → Nibbles key
+  → Holds true (record { started = true; key = key; value = value; frames = frames }) entries
+  → root entries ≡ keccak256 (seal key value frames 0)
+holds_root key value frames entries small holds =
+    ap keccak256 (sealed key value frames 0 entries small holds.0 (longest entries 0) (fits_longest entries 0).1)

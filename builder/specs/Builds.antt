@@ -1,0 +1,25 @@
+-- Copyright 2026 The alloy-trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- That a builder has taken these entries
+
+from Prim.Native.Nat use ℕ
+from Rattle.builder.specs use Builder, Nibbles, before
+from Rattle.builder.specs.Lemmas.Frames use Good
+from Rattle.trie.specs use Entry
+from Rattle.trie.specs.Lemmas.Order use All
+from std.Bool use Bool, false, true
+from std.List use List, []
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- No key is after the last one.
+abbrev pub Upto : (key : List ℕ) → List Entry → Type 0
+Upto key = All (λ (it : Entry). (before it.path key ≡ true) ⊎ (it.path ≡ key))
+
+abbrev pub Holds : (started : Bool) → Builder → List Entry → Type 0
+Holds false _ entries = entries ≡ []
+Holds true it entries = Good it.key it.value it.frames 0 entries × Upto it.key entries
+
+abbrev pub Builds : Builder → List Entry → Type 0
+Builds it entries = Holds it.started it entries
