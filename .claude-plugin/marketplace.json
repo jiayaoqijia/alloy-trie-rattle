@@ -1,0 +1,15 @@
+{
+  "name": "alloy-trie-rattle",
+  "owner": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "description": "Use alloy-trie-rattle, Ethereum's Merkle Patricia trie (after the crate alloy-trie 0.9.9) with proofs, for Rattle.",
+  "plugins": [
+    {
+      "name": "alloy-trie-rattle",
+      "source": "./",
+      "description": "Use alloy-trie-rattle, Ethereum's Merkle Patricia trie (after the crate alloy-trie 0.9.9) with proofs, for Rattle."
+    }
+  ]
+}

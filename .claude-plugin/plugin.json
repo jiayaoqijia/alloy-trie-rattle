@@ -1,0 +1,12 @@
+{
+  "name": "alloy-trie-rattle",
+  "version": "0.1.0",
+  "description": "Use alloy-trie-rattle, Ethereum's Merkle Patricia trie (after the crate alloy-trie 0.9.9) with proofs, for Rattle.",
+  "author": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/jiayaoqijia/alloy-trie-rattle",
+  "repository": "https://github.com/jiayaoqijia/alloy-trie-rattle"
+}
