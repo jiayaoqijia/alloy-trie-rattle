@@ -1,0 +1,326 @@
+-- Copyright 2026 The alloy-trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The bytes of a node belong to no other node.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.proof.specs use
+    Link, Links, Nibbles, Node, Valid, branch, empty, extension, joined, leaf, written
+from Rattle.rlp.specs use header, sequence, string
+from Rattle.rlp.specs.Lemmas.Headers use header_is
+from Rattle.rlp.specs.Lemmas.Unique use form, sequence_only, string_only
+from Rattle.trie.specs use compact, nibbles, pairs
+from native.Bool use eqb
+from native.List use drop, get_or, length, length-append
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Paths
+
+-- The nibbles in the bytes of `compact`, and whether they are a leaf's
+abbrev pub opened : List ℕ → List ℕ
+opened [] = []
+opened (first ∷ rest) = cond (eqb (first / 16 % 2) 1) ((first % 16) ∷ nibbles rest) (nibbles rest)
+
+abbrev pub leafy : List ℕ → Bool
+leafy [] = false
+leafy (first ∷ _) = eqb (first / 32) 1
+
+pub nibbles_pairs : (path : List ℕ) → Nibbles path → length path % 2 ≡ 0 → nibbles (pairs path) ≡ path
+nibbles_pairs [] _ _ = refl
+nibbles_pairs (_ ∷ []) _ even = absurd (omega only (even))
+nibbles_pairs (high ∷ low ∷ rest) each even =
+    let front : (high * 16 + low) % 256 / 16 ≡ high = omega only (each.0, each.1.0) in
+    let back : (high * 16 + low) % 256 % 16 ≡ low = omega only (each.0, each.1.0) in
+    let others : nibbles (pairs rest) ≡ rest = nibbles_pairs rest each.1.1 (omega only (even)) in
+    ap₂ (λ a b. a ∷ b) front (ap₂ (λ a b. a ∷ b) back others)
+
+flag_even : (is_leaf : Bool) → (cond is_leaf 0x20 0 / 16 % 2 ≡ 0) × (eqb (cond is_leaf 0x20 0 / 32) 1 ≡ is_leaf)
+flag_even true = (refl , refl)
+flag_even false = (refl , refl)
+
+flag_odd : (is_leaf : Bool) (x : ℕ) → x < 16
+  → ((cond is_leaf 0x20 0 + 0x10 + x) % 256 / 16 % 2 ≡ 1) × ((cond is_leaf 0x20 0 + 0x10 + x) % 256 % 16 ≡ x)
+    × (eqb ((cond is_leaf 0x20 0 + 0x10 + x) % 256 / 32) 1 ≡ is_leaf)
+flag_odd true x small = (omega , omega , grind only (small))
+flag_odd false x small = (omega , omega , grind only (small))
+
+parity : (n : ℕ) → (n % 2 ≡ 0) ⊎ (n % 2 ≡ 1)
+parity n = omega
+
+pub opened_compact : (path : List ℕ) (is_leaf : Bool) → Nibbles path
+  → (opened (compact path is_leaf) ≡ path) × (leafy (compact path is_leaf) ≡ is_leaf)
+opened_compact path is_leaf each = elim (parity (length path)) [
+      inl even ↦
+        let shape : compact path is_leaf ≡ cond is_leaf 0x20 0 ∷ pairs path = grind only (even) in
+        let flag = flag_even is_leaf in
+        ( ap opened shape
+          ∙ ap (λ n. cond (eqb n 1) ((cond is_leaf 0x20 0 % 16) ∷ nibbles (pairs path)) (nibbles (pairs path))) flag.0
+          ∙ nibbles_pairs path each even
+        , ap leafy shape ∙ flag.1 )
+    | inr odd ↦ with_odd path each odd
+  ]
+  where
+    with_odd : (path : List ℕ) → Nibbles path → length path % 2 ≡ 1
+      → (opened (compact path is_leaf) ≡ path) × (leafy (compact path is_leaf) ≡ is_leaf)
+    with_odd [] _ odd = absurd (omega only (odd))
+    with_odd (x ∷ rest) each odd =
+      let first = (cond is_leaf 0x20 0 + 0x10 + x) % 256 in
+      let shape : compact (x ∷ rest) is_leaf ≡ first ∷ pairs rest = grind only (odd) in
+      let flag = flag_odd is_leaf x each.0 in
+      ( ap opened shape
+        ∙ ap (λ n. cond (eqb n 1) ((first % 16) ∷ nibbles (pairs rest)) (nibbles (pairs rest))) flag.0
+        ∙ ap₂ (λ a b. a ∷ b) flag.1 (nibbles_pairs rest each.1 (omega only (odd)))
+      , ap leafy shape ∙ flag.2 )
+
+pub compact_unique : (a b : List ℕ) (p q : Bool) → Nibbles a → Nibbles b → compact a p ≡ compact b q → (a ≡ b) × (p ≡ q)
+compact_unique a b p q each_a each_b both =
+    let one = opened_compact a p each_a in
+    let two = opened_compact b q each_b in
+    (sym one.0 ∙ ap opened both ∙ two.0 , sym one.1 ∙ ap leafy both ∙ two.1)
+
+-- ---- Items of RLP
+
+-- One string or list
+abbrev pub Item : List ℕ → Type 0
+Item bytes = (inside : List ℕ) × ((bytes ≡ string inside) ⊎ (bytes ≡ sequence inside))
+
+abbrev pub Items : List (List ℕ) → Type 0
+Items [] = Unit
+Items (first ∷ rest) = Item first × Items rest
+
+pub link_item : (link : List ℕ) → Link link → Item link
+link_item link (inl none) = ([] , inl none)
+link_item link (inr (inl hash)) = (hash.0 , inl hash.2)
+link_item link (inr (inr items)) = (items.0 , inr items.2)
+
+pub links_items : (links : List (List ℕ)) → Links links → Items links
+links_items [] _ = tt
+links_items (first ∷ rest) each = (link_item first each.0 , links_items rest each.1)
+
+inside_string : (bytes : List ℕ) → length bytes ≤ length (string bytes)
+inside_string bytes = elim (form bytes) [
+      inl one ↦ omega only (ap length one.2, ap length one.3)
+    | inr long ↦ omega only (ap length long, length-append (header 0x80 (length bytes)) bytes)
+  ]
+
+-- A string begins below 0xc0, and a list doesn't.
+pub string_first : (bytes rest input : List ℕ) → length input < 2 ^ 64 → input ≡ string bytes ++ rest
+  → (first : ℕ) × (more : List ℕ) × (first < 0xc0) × (input ≡ first ∷ more)
+string_first bytes rest input limit whole = elim (form bytes) [
+      inl one ↦ (one.0 , rest , omega only (one.1) , whole ∙ ap (λ it. it ++ rest) one.3)
+    | inr long ↦
+        let small : length bytes < 2 ^ 64 =
+          omega only (limit, ap length whole, length-append (string bytes) rest, inside_string bytes) in
+        let same : input ≡ header 0x80 (length bytes) ++ (bytes ++ rest) =
+          whole ∙ ap (λ it. it ++ rest) long ∙ append_assoc (header 0x80 (length bytes)) bytes rest in
+        elim (header_is 0x80 (length bytes) small) [
+            inl a ↦ (0x80 + length bytes , bytes ++ rest , omega only (a.0) , same ∙ ap (λ it. it ++ (bytes ++ rest)) a.1)
+          | inr a ↦ (0x80 + 0x38 + length a.1 , a.0 ∷ a.1 ++ (bytes ++ rest) , omega only (a.4) ,
+              same ∙ ap (λ it. it ++ (bytes ++ rest)) a.6)
+        ]
+  ]
+
+pub sequence_first : (bytes rest input : List ℕ) → length input < 2 ^ 64 → input ≡ sequence bytes ++ rest
+  → (first : ℕ) × (more : List ℕ) × (0xc0 ≤ first) × (input ≡ first ∷ more)
+sequence_first bytes rest input limit whole =
+    let small : length bytes < 2 ^ 64 =
+      omega only (limit, ap length whole, length-append (sequence bytes) rest,
+        length-append (header 0xc0 (length bytes)) bytes) in
+    let same : input ≡ header 0xc0 (length bytes) ++ (bytes ++ rest) =
+      whole ∙ append_assoc (header 0xc0 (length bytes)) bytes rest in
+    elim (header_is 0xc0 (length bytes) small) [
+        inl a ↦ (0xc0 + length bytes , bytes ++ rest , omega only , same ∙ ap (λ it. it ++ (bytes ++ rest)) a.1)
+      | inr a ↦ (0xc0 + 0x38 + length a.1 , a.0 ∷ a.1 ++ (bytes ++ rest) , omega only ,
+          same ∙ ap (λ it. it ++ (bytes ++ rest)) a.6)
+    ]
+
+pub string_or_sequence : (a b xs ys input : List ℕ) → length input < 2 ^ 64
+  → input ≡ string a ++ xs → input ≡ sequence b ++ ys → ⊥
+string_or_sequence a b xs ys input limit first second =
+    let one = string_first a xs input limit first in
+    let two = sequence_first b ys input limit second in
+    let same : one.0 ≡ two.0 = ap (λ it. get_or it 0 0) (sym one.3 ∙ two.3) in
+    omega only (one.2, two.2, same)
+
+pub item_apart : (a b xs ys : List ℕ) → length (a ++ xs) < 2 ^ 64 → Item a → Item b → a ++ xs ≡ b ++ ys
+  → (a ≡ b) × (xs ≡ ys)
+item_apart a b xs ys limit one two both =
+    elim one.1 [
+        inl p ↦ elim two.1 [
+            inl q ↦
+              let all = string_only one.0 two.0 xs ys (a ++ xs) limit (ap (λ it. it ++ xs) p)
+                (both ∙ ap (λ it. it ++ ys) q) in
+              (p ∙ ap string all.0 ∙ sym q , all.1)
+          | inr q ↦ absurd (string_or_sequence one.0 two.0 xs ys (a ++ xs) limit (ap (λ it. it ++ xs) p)
+                (both ∙ ap (λ it. it ++ ys) q))
+        ]
+      | inr p ↦ elim two.1 [
+            inl q ↦ absurd (string_or_sequence two.0 one.0 ys xs (a ++ xs) limit
+                (both ∙ ap (λ it. it ++ ys) q) (ap (λ it. it ++ xs) p))
+          | inr q ↦
+              let all = sequence_only one.0 two.0 xs ys (a ++ xs) limit (ap (λ it. it ++ xs) p)
+                (both ∙ ap (λ it. it ++ ys) q) in
+              (p ∙ ap sequence all.0 ∙ sym q , all.1)
+        ]
+    ]
+
+pub item_some : (a rest : List ℕ) → length (a ++ rest) < 2 ^ 64 → Item a → ¬ (a ++ rest ≡ [])
+item_some a rest limit item none = elim item.1 [
+      inl p ↦
+        let found = string_first item.0 rest (a ++ rest) limit (ap (λ it. it ++ rest) p) in
+        omega only (ap length found.3, ap length none)
+    | inr p ↦
+        let found = sequence_first item.0 rest (a ++ rest) limit (ap (λ it. it ++ rest) p) in
+        omega only (ap length found.3, ap length none)
+  ]
+
+pub items_unique : (a b : List (List ℕ)) → length (joined a) < 2 ^ 64 → Items a → Items b → joined a ≡ joined b → a ≡ b
+items_unique [] [] _ _ _ _ = refl
+items_unique [] (y ∷ b) limit _ two both =
+    absurd (item_some y (joined b) (subst (λ it. length it < 2 ^ 64) both limit) two.0 (sym both))
+items_unique (x ∷ a) [] limit one _ both = absurd (item_some x (joined a) limit one.0 both)
+items_unique (x ∷ a) (y ∷ b) limit one two both =
+    let first = item_apart x y (joined a) (joined b) limit one.0 two.0 both in
+    let rest = items_unique a b (omega only (limit, length-append x (joined a))) one.1 two.1 first.1 in
+    ap₂ (λ p q. p ∷ q) first.0 rest
+
+-- ---- Nodes
+
+pub a_string : (bytes : List ℕ) → Item (string bytes)
+a_string bytes = (bytes , inl refl)
+
+pub joined_append : (a b : List (List ℕ)) → joined (a ++ b) ≡ joined a ++ joined b
+joined_append [] _ = refl
+joined_append (x ∷ a) b = ap (λ it. x ++ it) (joined_append a b) ∙ sym (append_assoc x (joined a) (joined b))
+
+pub items_append : (a b : List (List ℕ)) → Items a → Items b → Items (a ++ b)
+items_append [] _ _ two = two
+items_append (_ ∷ a) b one two = (one.0 , items_append a b one.1 two)
+
+-- What stands in the list of a node
+abbrev pub parts : Node → List (List ℕ)
+parts empty = []
+parts (leaf tail value) = string (compact tail true) ∷ string value ∷ []
+parts (extension part link) = string (compact part false) ∷ link ∷ []
+parts (branch links value) = links ++ string value ∷ []
+
+pub parts_are : (node : Node) → Valid node → Items (parts node)
+parts_are empty _ = tt
+parts_are (leaf tail value) _ = (a_string (compact tail true) , (a_string value , tt))
+parts_are (extension part link) valid = (a_string (compact part false) , (link_item link valid.2 , tt))
+parts_are (branch links value) valid = items_append links (string value ∷ []) (links_items links valid.1) (a_string value , tt)
+
+pub written_parts : (node : Node) → (node ≡ empty) ⊎ (written node ≡ sequence (joined (parts node)))
+written_parts empty = inl refl
+written_parts (leaf tail value) =
+    inr (ap (λ it. sequence (string (compact tail true) ++ it)) (sym (append-nil (string value))))
+written_parts (extension part link) =
+    inr (ap (λ it. sequence (string (compact part false) ++ it)) (sym (append-nil link)))
+written_parts (branch links value) =
+    inr (ap sequence (sym (joined_append links (string value ∷ [])
+      ∙ ap (λ it. joined links ++ it) (append-nil (string value)))))
+
+pub string_same : (a b : List ℕ) → length (string a) < 2 ^ 64 → string a ≡ string b → a ≡ b
+string_same a b limit both =
+    (string_only a b [] [] (string a) limit (sym (append-nil (string a))) (both ∙ sym (append-nil (string b)))).0
+
+heads : (x y : List ℕ) (xs ys : List (List ℕ)) → x ∷ xs ≡ y ∷ ys → (x ≡ y) × (xs ≡ ys)
+heads x y xs ys both = (ap (λ it. get_or it 0 x) both , ap (drop 1) both)
+
+last_two : (a b : List (List ℕ)) (x y : List ℕ) → length a ≡ length b → a ++ x ∷ [] ≡ b ++ y ∷ [] → (a ≡ b) × (x ≡ y)
+last_two [] [] x y _ both = (refl , (heads x y [] [] both).0)
+last_two [] (_ ∷ _) _ _ count _ = absurd (omega only (count))
+last_two (_ ∷ _) [] _ _ count _ = absurd (omega only (count))
+last_two (p ∷ a) (q ∷ b) x y count both =
+    let first = heads p q (a ++ x ∷ []) (b ++ y ∷ []) both in
+    let rest = last_two a b x y (omega only (count)) first.1 in
+    (ap₂ (λ s t. s ∷ t) first.0 rest.0 , rest.1)
+
+-- Two nodes with the same parts are the same, if neither is empty.
+flags : true ≡ false → ⊥
+flags both = absurd (cc both)
+
+same_parts : (a b : Node) → Valid a → Valid b → length (joined (parts a)) < 2 ^ 64 → ¬ (a ≡ empty) → ¬ (b ≡ empty)
+  → parts a ≡ parts b → a ≡ b
+same_parts empty _ _ _ _ some _ _ = absurd (some refl)
+same_parts _ empty _ _ _ _ some _ = absurd (some refl)
+same_parts (leaf s v) (leaf t w) one two limit _ _ both =
+    let first = heads (string (compact s true)) (string (compact t true)) (string v ∷ []) (string w ∷ []) both in
+    let second = heads (string v) (string w) [] [] first.1 in
+    let size = length-append (string (compact s true)) (string v ++ []) in
+    let last = length-append (string v) [] in
+    let tail = compact_unique s t true true one two
+      (string_same (compact s true) (compact t true) (omega only (limit, size)) first.0) in
+    ap₂ leaf tail.0 (string_same v w (omega only (limit, size, last)) second.0)
+same_parts (leaf s v) (extension p l) one two limit _ _ both =
+    let first = heads (string (compact s true)) (string (compact p false)) (string v ∷ []) (l ∷ []) both in
+    let size = length-append (string (compact s true)) (string v ++ []) in
+    absurd (flags (compact_unique s p true false one two.0
+      (string_same (compact s true) (compact p false) (omega only (limit, size)) first.0)).1)
+same_parts (extension p l) (leaf s v) one two limit _ _ both =
+    let first = heads (string (compact p false)) (string (compact s true)) (l ∷ []) (string v ∷ []) both in
+    let size = length-append (string (compact p false)) (l ++ []) in
+    absurd (flags (sym (compact_unique p s false true one.0 two
+      (string_same (compact p false) (compact s true) (omega only (limit, size)) first.0)).1))
+same_parts (extension p l) (extension q m) one two limit _ _ both =
+    let first = heads (string (compact p false)) (string (compact q false)) (l ∷ []) (m ∷ []) both in
+    let second = heads l m [] [] first.1 in
+    let size = length-append (string (compact p false)) (l ++ []) in
+    let part = compact_unique p q false false one.0 two.0
+      (string_same (compact p false) (compact q false) (omega only (limit, size)) first.0) in
+    ap₂ extension part.0 second.0
+same_parts (branch xs v) (branch ys w) one two limit _ _ both =
+    let split = last_two xs ys (string v) (string w) (one.0 ∙ sym two.0) both in
+    let whole = ap length (joined_append xs (string v ∷ [])) in
+    let size = length-append (joined xs) (string v ++ []) in
+    let last = length-append (string v) [] in
+    ap₂ branch split.0 (string_same v w (omega only (limit, whole, size, last)) split.1)
+same_parts (branch xs v) (leaf t w) one _ _ _ _ both =
+    absurd (omega only (ap length both, length-append xs (string v ∷ []), one.0))
+same_parts (branch xs v) (extension q m) one _ _ _ _ both =
+    absurd (omega only (ap length both, length-append xs (string v ∷ []), one.0))
+same_parts (leaf t w) (branch xs v) _ two _ _ _ both =
+    absurd (omega only (ap length both, length-append xs (string v ∷ []), two.0))
+same_parts (extension q m) (branch xs v) _ two _ _ _ both =
+    absurd (omega only (ap length both, length-append xs (string v ∷ []), two.0))
+
+is_empty : (node : Node) → (node ≡ empty) ⊎ (¬ (node ≡ empty))
+is_empty empty = inl refl
+is_empty (leaf _ _) = inr (λ same. cc)
+is_empty (extension _ _) = inr (λ same. cc)
+is_empty (branch _ _) = inr (λ same. cc)
+
+never_empty : (b : Node) → length (string []) < 2 ^ 64 → string [] ≡ written b → b ≡ empty
+never_empty b limit both = elim (written_parts b) [
+      inl none ↦ none
+    | inr shape ↦
+        absurd (string_or_sequence [] (joined (parts b)) [] [] (string []) limit
+          (sym (append-nil (string []))) (both ∙ shape ∙ sym (append-nil (sequence (joined (parts b))))))
+  ]
+
+pub written_unique : (a b : Node) → Valid a → Valid b → length (written a) < 2 ^ 64 → written a ≡ written b → a ≡ b
+written_unique a b one two limit both = elim (written_parts a) [
+      inl none ↦
+        none ∙ sym (never_empty b (omega only) (sym (ap written none) ∙ both))
+    | inr shape_a ↦ elim (written_parts b) [
+          inl none ↦ never_empty a (omega only) (sym (ap written none) ∙ sym both) ∙ sym none
+        | inr shape_b ↦
+            let xs = joined (parts a) in
+            let ys = joined (parts b) in
+            let whole = sequence_only xs ys [] [] (written a) limit (shape_a ∙ sym (append-nil (sequence xs)))
+              (both ∙ shape_b ∙ sym (append-nil (sequence ys))) in
+            let small : length xs < 2 ^ 64 =
+              omega only (limit, ap length shape_a, length-append (header 0xc0 (length xs)) xs) in
+            let items = items_unique (parts a) (parts b) small (parts_are a one) (parts_are b two) whole.0 in
+            let some_a : ¬ (a ≡ empty) = λ none.
+              string_or_sequence [] xs [] [] (string []) (omega only) (sym (append-nil (string [])))
+                (sym (ap written none) ∙ shape_a ∙ sym (append-nil (sequence xs))) in
+            let some_b : ¬ (b ≡ empty) = λ none.
+              string_or_sequence [] ys [] [] (string []) (omega only) (sym (append-nil (string [])))
+                (sym (ap written none) ∙ shape_b ∙ sym (append-nil (sequence ys))) in
+            same_parts a b one two small some_a some_b items
+      ]
+  ]

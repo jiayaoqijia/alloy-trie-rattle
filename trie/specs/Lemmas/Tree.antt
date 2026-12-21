@@ -1,0 +1,230 @@
+-- Copyright 2026 The alloy-trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- `node` in two steps: first a tree, and then its bytes. Proofs go by induction on the tree.
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.rlp.specs use sequence, string
+from Rattle.trie.specs use Entry, child, compact, each, ended, least, node, prefix, shared, under
+from Rattle.trie.specs.Lemmas.Order use shared_long
+from native.Bool use eqb, ltb
+from native.List use drop, drop-drop, get_or, length, length-drop, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+pub data Tree : Type 0 where
+  bare : Tree
+  stuck : Tree
+  tip : (path value : List ℕ) → Tree
+  stem : (part : List ℕ) (inner : Tree) → Tree
+  fork : (inner : ℕ → Tree) (value : List ℕ) → Tree
+
+abbrev pub bytes : Tree → List ℕ
+bytes bare = string []
+bytes stuck = []
+bytes (tip path value) = sequence (string (compact path true) ++ string value)
+bytes (stem part inner) = sequence (string (compact part false) ++ child (bytes inner))
+bytes (fork inner value) = sequence (each (λ n. child (bytes (inner n))) 16 ++ string value)
+
+-- The entries without the first `count` nibbles of their keys
+abbrev pub cut : (count : ℕ) → List Entry → List Entry
+cut _ [] = []
+cut count (entry ∷ rest) = record { path = drop count entry.path; value = entry.value } ∷ cut count rest
+
+-- The rest of an entry whose key goes on with `nibble`
+abbrev pub rest_of : (nibble : ℕ) (path value : List ℕ) → List Entry
+rest_of _ [] _ = []
+rest_of nibble (x ∷ path) value = cond (eqb x nibble) [ record { path = path; value = value } ] []
+
+abbrev pub after : (nibble : ℕ) → List Entry → List Entry
+after _ [] = []
+after nibble (entry ∷ rest) = rest_of nibble entry.path entry.value ++ after nibble rest
+
+abbrev pub build : (fuel : ℕ) → List Entry → Tree
+build _ [] = bare
+build _ (only ∷ []) = tip only.path only.value
+build zero (_ ∷ _ ∷ _) = stuck
+build (suc fuel) (first ∷ second ∷ rest) =
+  cond (ltb 0 (prefix (first ∷ second ∷ rest) 0))
+    (stem (take (prefix (first ∷ second ∷ rest) 0) first.path)
+      (build fuel (cut (prefix (first ∷ second ∷ rest) 0) (first ∷ second ∷ rest))))
+    (fork (λ nibble. build fuel (after nibble (first ∷ second ∷ rest))) (ended 0 (first ∷ second ∷ rest) []))
+
+-- No key ends before `level`.
+abbrev pub Reach : (level : ℕ) → List Entry → Type 0
+Reach _ [] = Unit
+Reach level (entry ∷ rest) = (level ≤ length entry.path) × Reach level rest
+
+pub reach_zero : (entries : List Entry) → Reach 0 entries
+reach_zero [] = tt
+reach_zero (_ ∷ rest) = (omega only , reach_zero rest)
+
+pub cut_zero : (entries : List Entry) → cut 0 entries ≡ entries
+cut_zero [] = refl
+cut_zero (entry ∷ rest) = ap (λ it. entry ∷ it) (cut_zero rest)
+
+pub cut_cut : (m n : ℕ) (entries : List Entry) → cut m (cut n entries) ≡ cut (n + m) entries
+cut_cut _ _ [] = refl
+cut_cut m n (entry ∷ rest) =
+    ap₂ (λ (path : List ℕ) (others : List Entry). record { path = path; value = entry.value } ∷ others)
+      (drop-drop m n entry.path) (cut_cut m n rest)
+
+pub least_cut : (path : List ℕ) (level : ℕ) (entries : List Entry) (found : ℕ)
+  → least path level entries found ≡ least (drop level path) 0 (cut level entries) found
+least_cut _ _ [] _ = refl
+least_cut path level (entry ∷ rest) found =
+    least_cut path level rest (min found (shared (drop level path) (drop level entry.path)))
+
+pub prefix_cut : (entries : List Entry) (level : ℕ) → prefix entries level ≡ prefix (cut level entries) 0
+prefix_cut [] _ = refl
+prefix_cut (first ∷ rest) level =
+    least_cut first.path level (first ∷ rest) (length first.path - level)
+    ∙ ap (least (drop level first.path) 0 (cut level (first ∷ rest)))
+        {x = length first.path - level} {y = length (drop level first.path) - 0}
+        (omega only (length-drop level first.path))
+
+pub ended_cut : (level : ℕ) (entries : List Entry) (found : List ℕ) → Reach level entries
+  → ended level entries found ≡ ended 0 (cut level entries) found
+ended_cut _ [] _ _ = refl
+ended_cut level (entry ∷ rest) found reach =
+    let same : eqb (length entry.path) level ≡ eqb (length (drop level entry.path)) 0 =
+      grind only (length-drop level entry.path, reach.0) in
+    ended_cut level rest (cond (eqb (length entry.path) level) entry.value found) reach.1
+    ∙ ap (λ it. ended 0 (cut level rest) (cond it entry.value found)) same
+
+-- One entry of `under`, as `drop` sees it
+cut_kept : (count : ℕ) (is : Bool) (path value : List ℕ)
+  → cut count (cond is [ record { path = path; value = value } ] [])
+    ≡ cond is [ record { path = drop count path; value = value } ] []
+cut_kept _ true _ _ = refl
+cut_kept _ false _ _ = refl
+
+under_one : (level nibble : ℕ) (path value : List ℕ)
+  → cond (ltb level (length path) && eqb (get_or path level 0) nibble)
+      [ record { path = drop (suc level) path; value = value } ] []
+    ≡ rest_of nibble (drop level path) value
+under_one zero _ [] _ = refl
+under_one zero nibble (x ∷ path) value =
+    ap (λ is. cond (is && eqb x nibble) [ record { path = path; value = value } ] []) (first (length path))
+  where
+    first : (n : ℕ) → ltb 0 (suc n) ≡ true
+    first n = grind
+under_one (suc level) nibble [] value =
+    ap (λ is. cond (is && eqb 0 nibble) [ record { path = []; value = value } ] []) (short level)
+  where
+    short : (n : ℕ) → ltb (suc n) 0 ≡ false
+    short n = grind
+under_one (suc level) nibble (x ∷ path) value =
+    ap (λ is. cond (is && eqb (get_or path level 0) nibble)
+        [ record { path = drop (suc level) path; value = value } ] []) (deeper level (length path))
+    ∙ under_one level nibble path value
+  where
+    deeper : (m n : ℕ) → ltb (suc m) (suc n) ≡ ltb m n
+    deeper m n = grind
+
+pub cut_append : (count : ℕ) (a b : List Entry) → cut count (a ++ b) ≡ cut count a ++ cut count b
+cut_append _ [] _ = refl
+cut_append count (entry ∷ a) b =
+    ap (λ it. record { path = drop count entry.path; value = entry.value } ∷ it) (cut_append count a b)
+
+pub under_after : (level nibble : ℕ) (entries : List Entry)
+  → cut (suc level) (under level nibble entries) ≡ after nibble (cut level entries)
+under_after _ _ [] = refl
+under_after level nibble (entry ∷ rest) =
+    let keep = ltb level (length entry.path) && eqb (get_or entry.path level 0) nibble in
+    cut_append (suc level) (cond keep [ entry ] []) (under level nibble rest)
+    ∙ ap₂ (λ (a b : List Entry). a ++ b)
+        (cut_kept (suc level) keep entry.path entry.value ∙ under_one level nibble entry.path entry.value)
+        (under_after level nibble rest)
+
+pub reach_append : (level : ℕ) (a b : List Entry) → Reach level a → Reach level b → Reach level (a ++ b)
+reach_append _ [] _ _ two = two
+reach_append level (_ ∷ a) b one two = (one.0 , reach_append level a b one.1 two)
+
+reach_kept : (level : ℕ) (long is : Bool) (entry : Entry) → ltb level (length entry.path) ≡ long
+  → Reach (suc level) (cond (long && is) [ entry ] [])
+reach_kept _ true true _ far = (grind only (far) , tt)
+reach_kept _ true false _ _ = tt
+reach_kept _ false _ _ _ = tt
+
+pub reach_under : (level nibble : ℕ) (entries : List Entry) → Reach (suc level) (under level nibble entries)
+reach_under _ _ [] = tt
+reach_under level nibble (entry ∷ rest) =
+    reach_append (suc level)
+      (cond (ltb level (length entry.path) && eqb (get_or entry.path level 0) nibble) [ entry ] [])
+      (under level nibble rest)
+      (reach_kept level (ltb level (length entry.path)) (eqb (get_or entry.path level 0) nibble) entry refl)
+      (reach_under level nibble rest)
+
+pub least_below : (path : List ℕ) (level : ℕ) (entries : List Entry) (found : ℕ)
+  → least path level entries found ≤ found
+least_below _ _ [] _ = omega only
+least_below path level (entry ∷ rest) found =
+    omega only (least_below path level rest (min found (shared (drop level path) (drop level entry.path))))
+
+least_reach : (path : List ℕ) (level : ℕ) (entries : List Entry) (found : ℕ) → Reach level entries
+  → Reach (level + least path level entries found) entries
+least_reach _ _ [] _ _ = tt
+least_reach path level (entry ∷ rest) found reach =
+    let one = shared (drop level path) (drop level entry.path) in
+    ( omega only (least_below path level rest (min found one), shared_long (drop level path) (drop level entry.path),
+        length-drop level entry.path, reach.0)
+    , least_reach path level rest (min found one) reach.1 )
+
+pub prefix_reach : (level : ℕ) (entries : List Entry) → Reach level entries → Reach (level + prefix entries level) entries
+prefix_reach _ [] _ = tt
+prefix_reach level (first ∷ rest) reach =
+    least_reach first.path level (first ∷ rest) (length first.path - level) reach
+
+pub each_same : (f g : ℕ → List ℕ) (count : ℕ) → ((n : ℕ) → f n ≡ g n) → each f count ≡ each g count
+each_same _ _ zero _ = refl
+each_same f g (suc count) all = ap₂ (λ a b. a ++ b) (each_same f g count all) (all count)
+
+choose : (is : Bool) (x y : List ℕ) (s f : Tree) → x ≡ bytes s → y ≡ bytes f → cond is x y ≡ bytes (cond is s f)
+choose true _ _ _ _ one _ = one
+choose false _ _ _ _ _ two = two
+
+pub node_tree : (fuel : ℕ) (entries : List Entry) (level : ℕ) → Reach level entries
+  → node fuel entries level ≡ bytes (build fuel (cut level entries))
+node_tree zero [] _ _ = refl
+node_tree (suc _) [] _ _ = refl
+node_tree zero (_ ∷ []) _ _ = refl
+node_tree (suc _) (_ ∷ []) _ _ = refl
+node_tree zero (_ ∷ _ ∷ _) _ _ = refl
+node_tree (suc fuel) (first ∷ second ∷ rest) level reach =
+    let all : List Entry = first ∷ second ∷ rest in
+    let far = prefix all level in
+    let same : far ≡ prefix (cut level all) 0 = prefix_cut all level in
+    let below : node fuel all (level + far) ≡ bytes (build fuel (cut (prefix (cut level all) 0) (cut level all))) =
+      node_tree fuel (first ∷ second ∷ rest) (level + far) (prefix_reach level all reach)
+      ∙ ap (λ it. bytes (build fuel it)) (sym (cut_cut far level all))
+      ∙ ap (λ n. bytes (build fuel (cut n (cut level all)))) same in
+    let inner : ℕ → Tree = λ nibble. build fuel (after nibble (cut level all)) in
+    let parts : each (λ nibble. child (node fuel (under level nibble all) (suc level))) 16
+        ≡ each (λ nibble. child (bytes (inner nibble))) 16 =
+      each_same (λ nibble. child (node fuel (under level nibble all) (suc level)))
+        (λ nibble. child (bytes (inner nibble))) 16
+        (λ nibble. ap child
+          (node_tree fuel (under level nibble (first ∷ second ∷ rest)) (suc level) (reach_under level nibble all)
+          ∙ ap (λ it. bytes (build fuel it)) (under_after level nibble all))) in
+    let as_stem : sequence (string (compact (take far (drop level first.path)) false) ++ child (node fuel all (level + far)))
+        ≡ bytes (stem (take (prefix (cut level all) 0) (drop level first.path))
+            (build fuel (cut (prefix (cut level all) 0) (cut level all)))) =
+      ap₂ (λ (n : ℕ) (it : List ℕ).
+          sequence (string (compact (take n (drop level first.path)) false) ++ child it)) same below in
+    let as_fork : sequence (each (λ nibble. child (node fuel (under level nibble all) (suc level))) 16
+          ++ string (ended level all []))
+        ≡ bytes (fork inner (ended 0 (cut level all) [])) =
+      ap₂ (λ (a b : List ℕ). sequence (a ++ string b)) parts (ended_cut level all [] reach) in
+    choose (ltb 0 far)
+      (sequence (string (compact (take far (drop level first.path)) false) ++ child (node fuel all (level + far))))
+      (sequence (each (λ nibble. child (node fuel (under level nibble all) (suc level))) 16
+        ++ string (ended level all [])))
+      (stem (take (prefix (cut level all) 0) (drop level first.path))
+        (build fuel (cut (prefix (cut level all) 0) (cut level all))))
+      (fork inner (ended 0 (cut level all) [])) as_stem as_fork
+    ∙ ap (λ n. bytes (cond (ltb 0 n)
+        (stem (take (prefix (cut level all) 0) (drop level first.path))
+          (build fuel (cut (prefix (cut level all) 0) (cut level all))))
+        (fork inner (ended 0 (cut level all) [])))) same

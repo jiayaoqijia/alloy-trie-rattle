@@ -1,0 +1,67 @@
+-- Copyright 2026 The alloy-trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What a proof is worth
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.keccak.specs use keccak256
+from Rattle.proof.specs use Collision, Entries, Proves, Shows, Small, find, read
+from Rattle.proof.specs.Lemmas.Binding use agrees, among_later, equal_or_not, shown, trace
+from Rattle.proof.specs.Lemmas.Lookup use build_right, within_longest
+from Rattle.proof.specs.Lemmas.Trees use get
+from Rattle.rlp.specs use string
+from Rattle.trie.specs use Entry, longest, node, root
+from Rattle.trie.specs.Lemmas.Tree use build, bytes, cut_zero, node_tree, reach_zero
+from native.List use length
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The encoding of the root node, as `root` hashes it
+root_node : (entries : List Entry) → node (longest entries 0) entries 0 ≡ bytes (build (longest entries 0) entries)
+root_node entries =
+    node_tree (longest entries 0) entries 0 (reach_zero entries)
+    ∙ ap (λ it. bytes (build (longest entries 0) it)) (cut_zero entries)
+
+small_read : (nodes : List (List ℕ)) → Small nodes → Small (read nodes)
+small_read [] _ = (omega only , tt)
+small_read (_ ∷ _) small = small
+
+-- A proof that is accepted for the root of some entries gives the value that they have for the key, or shows that
+-- they have none. Otherwise, one of its nodes and another string of bytes have the same hash. (A proof without nodes
+-- counts as the one node 0x80, the encoding of an empty trie.)
+pub sound : (entries : List Entry) (nodes : List (List ℕ)) (key : List ℕ) (answer : Option (List ℕ))
+  → Entries entries → Small nodes → Proves nodes (root entries) key answer
+  → (answer ≡ find key entries) ⊎ Collision (read nodes)
+sound entries nodes key answer each small = go (read nodes) (small_read nodes small)
+  where
+    go : (all : List (List ℕ)) → Small all → Rattle.proof.specs.From_root all (root entries) key answer
+      → (answer ≡ find key entries) ⊎ Collision all
+    go [] _ proves = absurd proves
+    go (first ∷ below) sizes proves =
+      let tree = build (longest entries 0) entries in
+      let right = build_right (longest entries 0) entries each (within_longest entries 0) in
+      let hashes : keccak256 first ≡ keccak256 (bytes tree) = sym proves.0 ∙ ap keccak256 (root_node entries) in
+      elim (equal_or_not first (bytes tree)) [
+          inl equal ↦
+            elim (agrees proves.1 sizes.0 sizes.1 tree right.0 equal) [
+                inl good ↦ inl (good ∙ right.1 key)
+              | inr bad ↦ inr (among_later first below bad)
+            ]
+        | inr other ↦ inr (first , bytes tree , inl refl , other , hashes)
+      ]
+
+-- The nodes on the way of a key
+abbrev pub path_nodes : (entries : List Entry) (key : List ℕ) → List (List ℕ)
+path_nodes entries key =
+  bytes (build (longest entries 0) entries) ∷ trace (build (longest entries 0) entries) key
+
+-- Every key has a proof, whether it is there or not.
+pub complete : (entries : List Entry) (key : List ℕ) → Entries entries
+  → Proves (path_nodes entries key) (root entries) key (find key entries)
+complete entries key each =
+    let tree = build (longest entries 0) entries in
+    let right = build_right (longest entries 0) entries each (within_longest entries 0) in
+    ( ap keccak256 (root_node entries)
+    , subst (Shows (trace tree key) (bytes tree) key) (right.1 key) (shown tree key right.0) )

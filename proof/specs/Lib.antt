@@ -1,0 +1,150 @@
+-- Copyright 2026 The alloy-trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What it means that some nodes prove the value of one key in a Merkle Patricia trie. Yellow Paper, appendix D.
+
+-- What a proof is worth, as theorems. A reviewer can skip `Lemmas`.
+pub mod Laws
+pub mod Lemmas
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.keccak.specs use keccak256
+from Rattle.rlp.specs use sequence, string
+from Rattle.trie.specs use Entry, compact
+from native.Bool use eqb
+from native.List use drop, get_elem?, length
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ---- Nodes and their bytes
+
+-- A link is how a node names another one: by the bytes of that node if they are fewer than 32, and else by its hash.
+pub data Node : Type 0 where
+  empty : Node
+  leaf : (tail value : List ℕ) → Node
+  extension : (part link : List ℕ) → Node
+  branch : (links : List (List ℕ)) (value : List ℕ) → Node
+
+abbrev pub joined : List (List ℕ) → List ℕ
+joined [] = []
+joined (first ∷ rest) = first ++ joined rest
+
+abbrev pub written : Node → List ℕ
+written empty = string []
+written (leaf tail value) = sequence (string (compact tail true) ++ string value)
+written (extension part link) = sequence (string (compact part false) ++ link)
+written (branch links value) = sequence (joined links ++ string value)
+
+abbrev pub Nibbles : List ℕ → Type 0
+Nibbles [] = Unit
+Nibbles (nibble ∷ rest) = (nibble < 16) × Nibbles rest
+
+-- What can stand for another node: nothing, a hash, or a list, which is that node itself. An embedded node has fewer
+-- than 32 bytes, since a longer one has a hash.
+abbrev pub Link : List ℕ → Type 0
+Link link =
+  (link ≡ string [])
+  ⊎ ((hash : List ℕ) × (length hash ≡ 32) × (link ≡ string hash))
+  ⊎ ((items : List ℕ) × (length link < 32) × (link ≡ sequence items))
+
+abbrev pub Links : List (List ℕ) → Type 0
+Links [] = Unit
+Links (first ∷ rest) = Link first × Links rest
+
+abbrev pub Valid : Node → Type 0
+Valid empty = Unit
+Valid (leaf tail _) = Nibbles tail
+Valid (extension part link) = Nibbles part × (0 < length part) × Link link
+Valid (branch links _) = (length links ≡ 16) × Links links
+
+-- ---- Following a key through one node
+
+abbrev pub same : List ℕ → List ℕ → Bool
+same [] [] = true
+same [] (_ ∷ _) = false
+same (_ ∷ _) [] = false
+same (x ∷ a) (y ∷ b) = eqb x y && same a b
+
+-- Whether `path` begins with `part`
+abbrev pub begins : (part path : List ℕ) → Bool
+begins [] _ = true
+begins (_ ∷ _) [] = false
+begins (x ∷ part) (y ∷ path) = eqb x y && begins part path
+
+-- The search ends, with a value or without one, or goes on in another node with the rest of the key.
+pub data Step : Type 0 where
+  stop : (answer : Option (List ℕ)) → Step
+  go : (link rest : List ℕ) → Step
+
+-- A branch has an empty string if no key ends there.
+abbrev pub held : (value : List ℕ) → Option (List ℕ)
+held [] = none
+held (byte ∷ rest) = some (byte ∷ rest)
+
+abbrev pub to_link : Option (List ℕ) → (rest : List ℕ) → Step
+to_link none _ = stop none
+to_link (some link) rest = go link rest
+
+abbrev pub visit : Node → (path : List ℕ) → Step
+visit empty _ = stop none
+visit (leaf tail value) path = stop (cond (same tail path) (some value) none)
+visit (extension part link) path = cond (begins part path) (go link (drop (length part) path)) (stop none)
+visit (branch _ value) [] = stop (held value)
+visit (branch links _) (nibble ∷ rest) = to_link (get_elem? links nibble) rest
+
+-- ---- Proofs
+
+-- The node with the bytes `encoded` has this answer for this path: its value, or nothing. `below` is the nodes that
+-- the search meets after it and that are named by their hashes, in this order. There are no others.
+pub data Shows : (below : List (List ℕ)) (encoded path : List ℕ) (answer : Option (List ℕ)) → Type 0 where
+  ends : {below : List (List ℕ)} {encoded path : List ℕ} {answer : Option (List ℕ)}
+    → (node : Node) → Valid node → encoded ≡ written node → visit node path ≡ stop answer
+    → below ≡ [] → Shows below encoded path answer
+  inside : {below : List (List ℕ)} {encoded path : List ℕ} {answer : Option (List ℕ)}
+    → (node : Node) (link rest : List ℕ) → Valid node → encoded ≡ written node → visit node path ≡ go link rest
+    → length link < 32 → Shows below link rest answer → Shows below encoded path answer
+  hashed : {below : List (List ℕ)} {encoded path : List ℕ} {answer : Option (List ℕ)}
+    → (node : Node) (link rest next : List ℕ) (more : List (List ℕ)) → Valid node → encoded ≡ written node
+    → visit node path ≡ go link rest → below ≡ next ∷ more → 32 ≤ length next → link ≡ string (keccak256 next)
+    → Shows more next rest answer → Shows below encoded path answer
+
+-- An empty trie has no node, so a proof without nodes stands for the encoding of nothing, whose hash is that
+-- trie's root.
+abbrev pub read : List (List ℕ) → List (List ℕ)
+read [] = [ string [] ]
+read (first ∷ below) = first ∷ below
+
+abbrev pub From_root : (nodes : List (List ℕ)) (root key : List ℕ) (answer : Option (List ℕ)) → Type 0
+From_root [] _ _ _ = ⊥
+From_root (first ∷ below) root key answer = (root ≡ keccak256 first) × Shows below first key answer
+
+-- These nodes, from the root down, prove the answer for a key.
+abbrev pub Proves : (nodes : List (List ℕ)) (root key : List ℕ) (answer : Option (List ℕ)) → Type 0
+Proves nodes root key answer = From_root (read nodes) root key answer
+
+-- ---- The answer that a trie should have
+
+abbrev pub find : (key : List ℕ) → List Entry → Option (List ℕ)
+find _ [] = none
+find key (entry ∷ rest) = cond (same entry.path key) (some entry.value) (find key rest)
+
+-- What the entries of a trie have to be: each key is made of nibbles and is there once, and no value is empty.
+abbrev pub Entries : List Entry → Type 0
+Entries [] = Unit
+Entries (entry ∷ rest) = Nibbles entry.path × (0 < length entry.value) × (find entry.path rest ≡ none) × Entries rest
+
+-- Every slice in memory is that short, and so is every `Vec`.
+abbrev pub Small : List (List ℕ) → Type 0
+Small [] = Unit
+Small (first ∷ rest) = (length first < 2 ^ 64) × Small rest
+
+-- Two different strings of bytes with the same Keccak-256 hash, of which the first is a node of the proof
+abbrev pub Among : List ℕ → List (List ℕ) → Type 0
+Among _ [] = ⊥
+Among node (first ∷ rest) = (node ≡ first) ⊎ Among node rest
+
+abbrev pub Collision : (nodes : List (List ℕ)) → Type 0
+Collision nodes = (node other : List ℕ) × Among node nodes × (¬ (node ≡ other)) × (keccak256 node ≡ keccak256 other)

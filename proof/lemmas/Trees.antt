@@ -1,0 +1,192 @@
+-- Copyright 2026 The alloy-trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What a tree answers for a key, and what its nodes are
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.keccak.specs.Lemmas.Digest use length-keccak256
+from Rattle.keccak.specs use keccak256
+from Rattle.proof.specs use
+    Link, Links, Nibbles, Node, Shows, Step, Valid, begins, branch, empty, ends, extension, go, hashed, held, inside,
+    joined, leaf, same, stop, to_link, visit, written
+from Rattle.proof.specs.Lemmas.Parsing use joined_append
+from Rattle.rlp.specs use header, sequence, string
+from Rattle.rlp.specs.Lemmas.Unique use form
+from Rattle.trie.specs use child, compact, each
+from Rattle.trie.specs.Lemmas.Tree use Tree, bare, bytes, fork, stem, stuck, tip
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, length, length-append
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The answer
+
+abbrev pub get : Tree → (path : List ℕ) → Option (List ℕ)
+get bare _ = none
+get stuck _ = none
+get (tip tail value) path = cond (same tail path) (some value) none
+get (stem part inner) path = cond (begins part path) (get inner (drop (length part) path)) none
+get (fork _ value) [] = held value
+get (fork inner _) (nibble ∷ rest) = cond (ltb nibble 16) (get (inner nibble) rest) none
+
+-- A tree whose nodes are valid
+abbrev pub Sound : Tree → Type 0
+Sound bare = Unit
+Sound stuck = ⊥
+Sound (tip tail _) = Nibbles tail
+Sound (stem part inner) = Nibbles part × (0 < length part) × Sound inner
+Sound (fork inner _) = (nibble : ℕ) → Sound (inner nibble)
+
+-- ---- Links
+
+pub string_hash : (hash : List ℕ) → length hash ≡ 32 → length (string hash) ≡ 33
+string_hash hash size = elim (form hash) [
+      inl one ↦ absurd (omega only (size, ap length one.2))
+    | inr long ↦
+        ap length long ∙ ap (λ n. length (header 0x80 n ++ hash)) size ∙ length-append (header 0x80 32) hash
+        ∙ ap (λ n. 1 + n) size
+  ]
+
+pub child_is : (encoded : List ℕ) → ((length encoded < 32) × (child encoded ≡ encoded))
+  ⊎ ((32 ≤ length encoded) × (child encoded ≡ string (keccak256 encoded)))
+child_is encoded = both (ltb (length encoded) 32) refl
+  where
+    both : (is : Bool) → ltb (length encoded) 32 ≡ is → ((length encoded < 32) × (child encoded ≡ encoded))
+      ⊎ ((32 ≤ length encoded) × (child encoded ≡ string (keccak256 encoded)))
+    both true small = inl (grind only (small) , ap (λ it. cond it encoded (string (keccak256 encoded))) small)
+    both false large = inr (grind only (large) , ap (λ it. cond it encoded (string (keccak256 encoded))) large)
+
+abbrev pub links : (ℕ → Tree) → (count : ℕ) → List (List ℕ)
+links _ zero = []
+links inner (suc count) = links inner count ++ child (bytes (inner count)) ∷ []
+
+abbrev pub top : Tree → Node
+top bare = empty
+top stuck = empty
+top (tip tail value) = leaf tail value
+top (stem part inner) = extension part (child (bytes inner))
+top (fork inner value) = branch (links inner 16) value
+
+joined_links : (inner : ℕ → Tree) (count : ℕ) → each (λ n. child (bytes (inner n))) count ≡ joined (links inner count)
+joined_links _ zero = refl
+joined_links inner (suc count) =
+    ap (λ it. it ++ child (bytes (inner count))) (joined_links inner count)
+    ∙ ap (λ it. joined (links inner count) ++ it) (sym (append-nil (child (bytes (inner count)))))
+    ∙ sym (joined_append (links inner count) (child (bytes (inner count)) ∷ []))
+
+pub bytes_top : (tree : Tree) → Sound tree → bytes tree ≡ written (top tree)
+bytes_top bare _ = refl
+bytes_top stuck sound = absurd sound
+bytes_top (tip _ _) _ = refl
+bytes_top (stem _ _) _ = refl
+bytes_top (fork inner value) _ = ap (λ it. sequence (it ++ string value)) (joined_links inner 16)
+
+bytes_form : (tree : Tree) → Sound tree → (bytes tree ≡ string []) ⊎ ((items : List ℕ) × (bytes tree ≡ sequence items))
+bytes_form bare _ = inl refl
+bytes_form stuck sound = absurd sound
+bytes_form (tip tail value) _ = inr (string (compact tail true) ++ string value , refl)
+bytes_form (stem part inner) _ = inr (string (compact part false) ++ child (bytes inner) , refl)
+bytes_form (fork inner value) _ = inr (each (λ n. child (bytes (inner n))) 16 ++ string value , refl)
+
+pub link_child : (tree : Tree) → Sound tree → Link (child (bytes tree))
+link_child tree sound = elim (child_is (bytes tree)) [
+      inr long ↦ inr (inl (keccak256 (bytes tree) , length-keccak256 (bytes tree) , long.1))
+    | inl short ↦ elim (bytes_form tree sound) [
+          inl no_node ↦ inl (short.1 ∙ no_node)
+        | inr list ↦ inr (inr (list.0 , omega only (short.0, ap length short.1) , short.1 ∙ list.1))
+      ]
+  ]
+
+pub links_append : (a b : List (List ℕ)) → Links a → Links b → Links (a ++ b)
+links_append [] _ _ two = two
+links_append (_ ∷ a) b one two = (one.0 , links_append a b one.1 two)
+
+pub links_valid : (inner : ℕ → Tree) → ((n : ℕ) → Sound (inner n)) → (count : ℕ)
+  → (length (links inner count) ≡ count) × Links (links inner count)
+links_valid _ _ zero = (refl , tt)
+links_valid inner sound (suc count) =
+    let before = links_valid inner sound count in
+    ( omega only (length-append (links inner count) (child (bytes (inner count)) ∷ []), before.0)
+    , links_append (links inner count) (child (bytes (inner count)) ∷ []) before.1
+        (link_child (inner count) (sound count) , tt) )
+
+pub top_valid : (tree : Tree) → Sound tree → Valid (top tree)
+top_valid bare _ = tt
+top_valid stuck sound = absurd sound
+top_valid (tip _ _) sound = sound
+top_valid (stem part inner) sound = (sound.0 , sound.1 , link_child inner sound.2)
+top_valid (fork inner _) sound = links_valid inner sound 16
+
+at_end : (a : List (List ℕ)) (x : List ℕ) (n : ℕ) → n ≡ length a → get_elem? (a ++ x ∷ []) n ≡ some x
+at_end [] _ zero _ = refl
+at_end [] _ (suc _) is = absurd (omega only (is))
+at_end (_ ∷ _) _ zero is = absurd (omega only (is))
+at_end (_ ∷ a) x (suc n) is = at_end a x n (omega only (is))
+
+at_before : (a : List (List ℕ)) (x : List ℕ) (n : ℕ) → n < length a → get_elem? (a ++ x ∷ []) n ≡ get_elem? a n
+at_before [] _ _ is = absurd (omega only (is))
+at_before (_ ∷ _) _ zero _ = refl
+at_before (_ ∷ a) x (suc n) is = at_before a x n (omega only (is))
+
+pub past_end : (a : List (List ℕ)) (n : ℕ) → length a ≤ n → get_elem? a n ≡ none
+past_end [] zero _ = refl
+past_end [] (suc _) _ = refl
+past_end (_ ∷ _) zero is = absurd (omega only (is))
+past_end (_ ∷ a) (suc n) is = past_end a n (omega only (is))
+
+pub at_link : (inner : ℕ → Tree) → ((n : ℕ) → Sound (inner n)) → (count n : ℕ) → n < count
+  → get_elem? (links inner count) n ≡ some (child (bytes (inner n)))
+at_link _ _ zero _ small = absurd (omega only (small))
+at_link inner sound (suc count) n small =
+    let size : length (links inner count) ≡ count = (links_valid inner sound count).0 in
+    let cases : (n < count) ⊎ (n ≡ count) = omega in
+    elim cases [
+        inl before ↦
+          at_before (links inner count) (child (bytes (inner count))) n (omega only (before, size))
+          ∙ at_link inner sound count n before
+      | inr last ↦
+          at_end (links inner count) (child (bytes (inner count))) n (last ∙ sym size)
+          ∙ ap (λ k. some (child (bytes (inner k)))) (sym last)
+    ]
+
+-- ---- One node of a tree
+
+-- The search ends in this node with the right answer, or goes on in a node below it.
+abbrev pub Follows : Tree → (path : List ℕ) → Type 0
+Follows tree path =
+    (visit (top tree) path ≡ stop (get tree path))
+    ⊎ ((below : Tree) × (rest : List ℕ) × Sound below × (visit (top tree) path ≡ go (child (bytes below)) rest)
+      × (get tree path ≡ get below rest))
+
+pub follows : (tree : Tree) (path : List ℕ) → Sound tree → Follows tree path
+follows bare _ _ = inl refl
+follows stuck _ sound = absurd sound
+follows (tip _ _) _ _ = inl refl
+follows (stem part inner) path sound = both (begins part path) refl
+  where
+    both : (is : Bool) → begins part path ≡ is → Follows (stem part inner) path
+    both true yes_ =
+      inr (inner , drop (length part) path , sound.2
+        , ap (λ it. cond it (go (child (bytes inner)) (drop (length part) path)) (stop none)) yes_
+        , ap (λ it. cond it (get inner (drop (length part) path)) none) yes_)
+    both false no_ =
+      inl (ap (λ it. cond it (go (child (bytes inner)) (drop (length part) path)) (stop none)) no_
+        ∙ ap (λ it. stop (cond it (get inner (drop (length part) path)) none)) (sym no_))
+follows (fork _ _) [] _ = inl refl
+follows (fork inner value) (nibble ∷ rest) sound =
+    let cases : (nibble < 16) ⊎ (16 ≤ nibble) = omega in
+    elim cases [
+        inl small ↦
+          let yes_ : ltb nibble 16 ≡ true = grind only (small) in
+          inr (inner nibble , rest , sound nibble
+            , ap (λ it. to_link it rest) (at_link inner sound 16 nibble small)
+            , ap (λ it. cond it (get (inner nibble) rest) none) yes_)
+      | inr large ↦
+          let no_ : ltb nibble 16 ≡ false = grind only (large) in
+          inl (ap (λ it. to_link it rest)
+              (past_end (links inner 16) nibble (omega only (large, (links_valid inner sound 16).0)))
+            ∙ ap (λ it. stop (cond it (get (inner nibble) rest) none)) (sym no_))
+    ]

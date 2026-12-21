@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "proof",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//keccak",
+        "//rlp",
+        "//trie",
+        "//word",
+        "@rattle//library/std",
+    ],
+)

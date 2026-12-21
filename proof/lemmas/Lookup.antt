@@ -1,0 +1,308 @@
+-- Copyright 2026 The alloy-trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The tree of some entries answers as the entries do.
+
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.proof.specs use Entries, Nibbles, begins, find, held, same
+from Rattle.proof.specs.Lemmas.Binding use same_equal, same_self
+from Rattle.proof.specs.Lemmas.Trees use Sound, get
+from Rattle.trie.specs use Entry, ended, least, longest, prefix
+from Rattle.trie.specs.Lemmas.Order use All, at_least, least_all, take_shared
+from Rattle.trie.specs.Lemmas.Tree use
+    Reach, Tree, after, bare, build, bytes, cut, fork, prefix_reach, reach_zero, rest_of, stem, stuck, tip
+from native.Bool use eqb, ltb
+from native.List use drop, length, length-drop, length-take_of_le, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, none-ne-some, some
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+differ : true ≡ false → ⊥
+differ both = absurd (cc both)
+
+-- ---- Paths that begin alike
+
+pub begins_take : (part path : List ℕ) → begins part path ≡ true → take (length part) path ≡ part
+begins_take [] _ _ = refl
+begins_take (_ ∷ _) [] is = absurd (differ (sym is))
+begins_take (x ∷ part) (y ∷ path) is =
+    let first : y ≡ x = grind only (is) in
+    let rest : begins part path ≡ true = grind only (is) in
+    ap₂ (λ p q. p ∷ q) first (begins_take part path rest)
+
+pub take_begins : (n : ℕ) (path : List ℕ) → begins (take n path) path ≡ true
+take_begins zero _ = refl
+take_begins (suc _) [] = refl
+take_begins (suc n) (x ∷ path) = grind only (take_begins n path)
+
+pub same_drop : (n : ℕ) (a b : List ℕ) → take n a ≡ take n b → same a b ≡ same (drop n a) (drop n b)
+same_drop zero _ _ _ = refl
+same_drop (suc _) [] [] _ = refl
+same_drop (suc _) [] (_ ∷ _) is = absurd (omega only (ap length is))
+same_drop (suc _) (_ ∷ _) [] is = absurd (omega only (ap length is))
+same_drop (suc n) (x ∷ a) (y ∷ b) is =
+    let rest : same a b ≡ same (drop n a) (drop n b) = same_drop n a b (ap (drop 1) is) in
+    let first : x ≡ y = ap (λ it. native.List.get_or it 0 x) is in
+    grind only (first, rest)
+
+pub nibbles_drop : (n : ℕ) (path : List ℕ) → Nibbles path → Nibbles (drop n path)
+nibbles_drop zero _ each = each
+nibbles_drop (suc _) [] each = each
+nibbles_drop (suc n) (_ ∷ path) each = nibbles_drop n path each.1
+
+pub nibbles_take : (n : ℕ) (path : List ℕ) → Nibbles path → Nibbles (take n path)
+nibbles_take zero _ _ = tt
+nibbles_take (suc _) [] each = each
+nibbles_take (suc n) (_ ∷ path) each = (each.0 , nibbles_take n path each.1)
+
+-- ---- Below an extension
+
+abbrev pub Start : (part : List ℕ) → List Entry → Type 0
+Start part = All (λ (it : Entry). take (length part) it.path ≡ part)
+
+pub find_cut : (part path : List ℕ) (entries : List Entry) → begins part path ≡ true → Start part entries
+  → find path entries ≡ find (drop (length part) path) (cut (length part) entries)
+find_cut _ _ [] _ _ = refl
+find_cut part path (entry ∷ rest) is start =
+    ap₂ (λ (here : Bool) (later : Option (List ℕ)). cond here (some entry.value) later)
+      (same_drop (length part) entry.path path (start.0 ∙ sym (begins_take part path is)))
+      (find_cut part path rest is start.1)
+
+pub find_apart : (part path : List ℕ) (entries : List Entry) → begins part path ≡ false → Start part entries
+  → find path entries ≡ none
+find_apart _ _ [] _ _ = refl
+find_apart part path (entry ∷ rest) is start =
+    both (find_apart part path rest is start.1) (same entry.path path) refl
+  where
+    both : find path rest ≡ none → (here : Bool) → same entry.path path ≡ here
+      → cond (same entry.path path) (some entry.value) (find path rest) ≡ none
+    both _ true equal =
+      let path_is : entry.path ≡ path = same_equal entry.path path equal in
+      let begins_so : begins part path ≡ true =
+        ap (λ it. begins it path) (sym start.0 ∙ ap (take (length part)) path_is) ∙ take_begins (length part) path in
+      absurd (differ (sym begins_so ∙ is))
+    both later false other = ap (λ it. cond it (some entry.value) (find path rest)) other ∙ later
+
+pub entries_cut : (part : List ℕ) (entries : List Entry) → Start part entries → Entries entries
+  → Entries (cut (length part) entries)
+entries_cut _ [] _ _ = tt
+entries_cut part (entry ∷ rest) start each =
+    let is : begins part entry.path ≡ true =
+      ap (λ it. begins it entry.path) (sym start.0) ∙ take_begins (length part) entry.path in
+    ( nibbles_drop (length part) entry.path each.0 , each.1
+    , sym (find_cut part entry.path rest is start.1) ∙ each.2 , entries_cut part rest start.1 each.3 )
+
+-- ---- Below a branch
+
+find_one : (is : Bool) (rest path value : List ℕ) (others : List Entry)
+  → cond (is && same path rest) (some value) (find rest others)
+    ≡ find rest (cond is [ record { path = path; value = value } ] [] ++ others)
+find_one true _ _ _ _ = refl
+find_one false _ _ _ _ = refl
+
+pub find_after : (nibble : ℕ) (rest : List ℕ) (entries : List Entry)
+  → find (nibble ∷ rest) entries ≡ find rest (after nibble entries)
+find_after _ _ [] = refl
+find_after nibble rest (entry ∷ others) = one (find_after nibble rest others) entry.path
+  where
+    one : find (nibble ∷ rest) others ≡ find rest (after nibble others) → (path : List ℕ) → cond (same path (nibble ∷ rest)) (some entry.value) (find (nibble ∷ rest) others)
+      ≡ find rest (rest_of nibble path entry.value ++ after nibble others)
+    one later [] = later
+    one later (x ∷ path) =
+      ap (λ it. cond (eqb x nibble && same path rest) (some entry.value) it) later
+      ∙ find_one (eqb x nibble) rest path entry.value (after nibble others)
+
+pub entries_after : (nibble : ℕ) (entries : List Entry) → Entries entries → Entries (after nibble entries)
+entries_after _ [] _ = tt
+entries_after nibble (entry ∷ others) each =
+    one (entries_after nibble others each.3) entry.path each.0 each.2
+  where
+    kept : Entries (after nibble others) → (is : Bool) (x : ℕ) (path : List ℕ) → eqb x nibble ≡ is → Nibbles path → find (x ∷ path) others ≡ none
+      → Entries (cond is [ record { path = path; value = entry.value } ] [] ++ after nibble others)
+    kept later true x path is nibbles_are alone =
+      let equal : x ≡ nibble = grind only (is) in
+      ( nibbles_are , each.1
+      , sym (find_after nibble path others) ∙ ap (λ n. find (n ∷ path) others) (sym equal) ∙ alone , later )
+    kept later false _ _ _ _ _ = later
+    one : Entries (after nibble others) → (path : List ℕ) → Nibbles path → find path others ≡ none
+      → Entries (rest_of nibble path entry.value ++ after nibble others)
+    one later [] _ _ = later
+    one later (x ∷ path) nibbles_are alone = kept later (eqb x nibble) x path refl nibbles_are.1 alone
+
+-- No key has a nibble from 16 on.
+pub find_large : (nibble : ℕ) (rest : List ℕ) (entries : List Entry) → 16 ≤ nibble → Entries entries
+  → find (nibble ∷ rest) entries ≡ none
+find_large _ _ [] _ _ = refl
+find_large nibble rest (entry ∷ others) large each =
+    one (find_large nibble rest others large each.3) entry.path each.0
+  where
+    one : find (nibble ∷ rest) others ≡ none → (path : List ℕ) → Nibbles path
+      → cond (same path (nibble ∷ rest)) (some entry.value) (find (nibble ∷ rest) others) ≡ none
+    one later [] _ = later
+    one later (x ∷ path) small =
+      let other : eqb x nibble ≡ false = grind only (large, small.0) in
+      ap (λ it. cond (it && same path rest) (some entry.value) (find (nibble ∷ rest) others)) other ∙ later
+
+-- ---- The value in a branch
+
+abbrev pub or_else : Option (List ℕ) → List ℕ → List ℕ
+or_else none found = found
+or_else (some value) _ = value
+
+pub ended_find : (entries : List Entry) (found : List ℕ) → Entries entries
+  → ended 0 entries found ≡ or_else (find [] entries) found
+ended_find [] _ _ = refl
+ended_find (entry ∷ rest) found each =
+    one (λ it. ended_find rest it each.3) entry.path each.2
+  where
+    one : ((it : List ℕ) → ended 0 rest it ≡ or_else (find [] rest) it) → (path : List ℕ) → find path rest ≡ none
+      → ended 0 rest (cond (eqb (length path) 0) entry.value found)
+        ≡ or_else (cond (same path []) (some entry.value) (find [] rest)) found
+    one later [] alone = later entry.value ∙ ap (λ it. or_else it entry.value) alone
+    one later (_ ∷ path) _ =
+      let is : eqb (suc (length path)) 0 ≡ false = grind only in
+      ap (λ it. ended 0 rest (cond it entry.value found)) is ∙ later found
+
+abbrev pub Filled : Option (List ℕ) → Type 0
+Filled none = Unit
+Filled (some value) = 0 < length value
+
+pub find_filled : (path : List ℕ) (entries : List Entry) → Entries entries → Filled (find path entries)
+find_filled _ [] _ = tt
+find_filled path (entry ∷ rest) each =
+    both (find_filled path rest each.3) (same entry.path path)
+  where
+    both : Filled (find path rest) → (is : Bool) → Filled (cond is (some entry.value) (find path rest))
+    both _ true = each.1
+    both later false = later
+
+held_found : (found : Option (List ℕ)) → Filled found → held (or_else found []) ≡ found
+held_found none _ = refl
+held_found (some []) some_byte = absurd (omega only (some_byte))
+held_found (some (_ ∷ _)) _ = refl
+
+-- ---- All of it
+
+abbrev pub Within : (most : ℕ) → List Entry → Type 0
+Within most = All (λ (it : Entry). length it.path ≤ most)
+
+within_cut : (n most : ℕ) (entries : List Entry) → 0 < n → Within (suc most) entries → Within most (cut n entries)
+within_cut _ _ [] _ _ = tt
+within_cut n most (entry ∷ rest) some_nibble each =
+    (omega only (length-drop n entry.path, each.0, some_nibble) , within_cut n most rest some_nibble each.1)
+
+within_after : (nibble most : ℕ) (entries : List Entry) → Within (suc most) entries → Within most (after nibble entries)
+within_after _ _ [] _ = tt
+within_after nibble most (entry ∷ others) each =
+    one (within_after nibble most others each.1) entry.path each.0
+  where
+    kept : Within most (after nibble others) → (is : Bool) (path : List ℕ) → length path ≤ most
+      → Within most (cond is [ record { path = path; value = entry.value } ] [] ++ after nibble others)
+    kept later true _ short = (short , later)
+    kept later false _ _ = later
+    one : Within most (after nibble others) → (path : List ℕ) → length path ≤ suc most
+      → Within most (rest_of nibble path entry.value ++ after nibble others)
+    one later [] _ = later
+    one later (x ∷ path) short = kept later (eqb x nibble) path (omega only (short))
+
+starts : (path : List ℕ) (far : ℕ) (entries : List Entry) → length (take far path) ≡ far
+  → All (at_least path 0 far) entries → Start (take far path) entries
+starts _ _ [] _ _ = tt
+starts path far (entry ∷ rest) size each =
+    ( ap (λ n. take n entry.path) size ∙ sym (take_shared path entry.path far each.0)
+    , starts path far rest size each.1 )
+
+abbrev pub Right : Tree → List Entry → Type 0
+Right tree entries = Sound tree × ((path : List ℕ) → get tree path ≡ find path entries)
+
+stem_right : (part : List ℕ) (inner : Tree) (entries : List Entry) → Nibbles part → 0 < length part
+  → Start part entries → Right inner (cut (length part) entries) → Right (stem part inner) entries
+
+stem_right part inner entries small some_nibble start below =
+    ((small , some_nibble , below.0) , λ path. one path (begins part path) refl)
+  where
+    one : (path : List ℕ) (is : Bool) → begins part path ≡ is → get (stem part inner) path ≡ find path entries
+    one path true is =
+      ap (λ it. cond it (get inner (drop (length part) path)) none) is ∙ below.1 (drop (length part) path)
+      ∙ sym (find_cut part path entries is start)
+    one path false is =
+      ap (λ it. cond it (get inner (drop (length part) path)) none) is ∙ sym (find_apart part path entries is start)
+
+fork_right : (inner : ℕ → Tree) (entries : List Entry) → Entries entries
+  → ((nibble : ℕ) → Right (inner nibble) (after nibble entries)) → Right (fork inner (ended 0 entries [])) entries
+
+fork_right inner entries each below = ((λ nibble. (below nibble).0) , one)
+  where
+    one : (path : List ℕ) → get (fork inner (ended 0 entries [])) path ≡ find path entries
+    one [] = ap held (ended_find entries [] each) ∙ held_found (find [] entries) (find_filled [] entries each)
+    one (nibble ∷ rest) =
+      let cases : (nibble < 16) ⊎ (16 ≤ nibble) = omega in
+      elim cases [
+          inl small ↦
+            let is : ltb nibble 16 ≡ true = grind only (small) in
+            ap (λ it. cond it (get (inner nibble) rest) none) is ∙ (below nibble).1 rest
+            ∙ sym (find_after nibble rest entries)
+        | inr large ↦
+            let is : ltb nibble 16 ≡ false = grind only (large) in
+            ap (λ it. cond it (get (inner nibble) rest) none) is ∙ sym (find_large nibble rest entries large each)
+      ]
+
+empty_path : (path : List ℕ) → length path ≤ 0 → path ≡ []
+empty_path [] _ = refl
+empty_path (_ ∷ _) short = absurd (omega only (short))
+
+pub build_right : (fuel : ℕ) (entries : List Entry) → Entries entries → Within fuel entries → Right (build fuel entries) entries
+
+build_right zero [] _ _ = (tt , λ _. refl)
+build_right (suc _) [] _ _ = (tt , λ _. refl)
+build_right zero (only ∷ []) each _ = (each.0 , λ _. refl)
+build_right (suc _) (only ∷ []) each _ = (each.0 , λ _. refl)
+build_right zero (first ∷ second ∷ rest) each short =
+    let one : first.path ≡ [] = empty_path first.path short.0 in
+    let two : second.path ≡ [] = empty_path second.path short.1.0 in
+    let found : find first.path (second ∷ rest) ≡ some second.value =
+      ap₂ (λ (a b : List ℕ). cond (same a b) (some second.value) (find b rest)) two one
+      ∙ refl in
+    absurd (none-ne-some second.value (sym each.2 ∙ found))
+build_right (suc fuel) (first ∷ second ∷ rest) each short =
+    let all : List Entry = first ∷ second ∷ rest in
+    let far = prefix all 0 in
+    let part = take far first.path in
+    let reach : far ≤ length first.path = omega only ((prefix_reach 0 all (reach_zero all)).0) in
+    let size : length part ≡ far = length-take_of_le far first.path reach in
+    let start : Start part all =
+      starts first.path far all size (least_all first.path 0 all (length first.path - 0)).1 in
+    choose far (ltb 0 far) refl
+      (λ some_nibble.
+        let rests : cut (length part) all ≡ cut far all = ap (λ n. cut n all) size in
+        let below : Right (build fuel (cut far all)) (cut far all) =
+          build_right fuel (cut far (first ∷ second ∷ rest)) (subst Entries rests (entries_cut part all start each))
+            (within_cut far fuel all some_nibble short) in
+        stem_right part (build fuel (cut far all)) all (nibbles_take far first.path each.0)
+          (omega only (size, some_nibble)) start (subst (Right (build fuel (cut far all))) (sym rests) below))
+      (fork_right (λ nibble. build fuel (after nibble all)) all each
+        (λ nibble. build_right fuel (after nibble (first ∷ second ∷ rest)) (entries_after nibble all each)
+          (within_after nibble fuel all short)))
+  where
+    choose : (far : ℕ) {s f : Tree} (is : Bool) → ltb 0 far ≡ is
+      → (0 < far → Right s (first ∷ second ∷ rest)) → Right f (first ∷ second ∷ rest)
+      → Right (cond (ltb 0 far) s f) (first ∷ second ∷ rest)
+    choose far {s} {f} true is one _ =
+      subst (λ it. Right (cond it s f) (first ∷ second ∷ rest)) (sym is) (one (grind only (is)))
+    choose far {s} {f} false is _ two = subst (λ it. Right (cond it s f) (first ∷ second ∷ rest)) (sym is) two
+
+within_more : (most more : ℕ) (entries : List Entry) → most ≤ more → Within most entries → Within more entries
+within_more _ _ [] _ _ = tt
+within_more most more (entry ∷ rest) larger each =
+    (omega only (larger, each.0) , within_more most more rest larger each.1)
+
+longest_least : (entries : List Entry) (found : ℕ) → found ≤ longest entries found
+longest_least [] _ = omega only
+longest_least (entry ∷ rest) found = omega only (longest_least rest (max found (length entry.path)))
+
+pub within_longest : (entries : List Entry) (found : ℕ) → Within (longest entries found) entries
+within_longest [] _ = tt
+within_longest (entry ∷ rest) found =
+    (omega only (longest_least rest (max found (length entry.path))) , within_longest rest (max found (length entry.path)))
