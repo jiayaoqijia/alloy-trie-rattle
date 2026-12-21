@@ -1,3 +1,6 @@
+-- Copyright 2026 The evm-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
 -- What `node` is for one entry and for more, and how far the keys reach
 
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌

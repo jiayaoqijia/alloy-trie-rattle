@@ -1,3 +1,6 @@
+// Copyright 2026 The evm-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Known roots. The first is the root of no entries, which every empty block names. The second is from Ethereum's
 //! test `trieanyorder`, and the third is what execution-specs gives.
 

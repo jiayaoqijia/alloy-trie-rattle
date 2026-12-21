@@ -1,3 +1,6 @@
+// Copyright 2026 The evm-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Keys as nibbles, which are numbers below 16
 
 ghost { from native.List use drop };

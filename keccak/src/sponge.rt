@@ -1,3 +1,6 @@
+// Copyright 2026 The evm-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! The sponge: blocks of 136 bytes go into the state, and the digest is its first 32 bytes
 
 use crate::permutation::permute;

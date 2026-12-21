@@ -1,3 +1,6 @@
+// Copyright 2026 The evm-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Known digests
 //!
 //! The first two are Ethereum's hash of no code and the hash of "abc". The others are what OpenSSL's

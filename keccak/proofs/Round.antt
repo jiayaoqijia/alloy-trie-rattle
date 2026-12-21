@@ -1,3 +1,6 @@
+-- Copyright 2026 The evm-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
 -- One round of the code, step by step, is the round of the spec.
 
 from Prim.Native.Nat use bit_and, bit_xor, suc, ℕ, ◌+◌, ◌<◌, ◌^◌

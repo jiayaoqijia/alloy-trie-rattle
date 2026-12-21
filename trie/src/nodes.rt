@@ -1,3 +1,6 @@
+// Copyright 2026 The evm-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! The nodes of a trie, from all of its entries at once
 
 use keccak::keccak256;

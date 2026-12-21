@@ -1,3 +1,6 @@
+-- Copyright 2026 The evm-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
 -- Keccak-256, the hash function of Ethereum.
 --
 -- It is the sponge function of FIPS 202 with the permutation KECCAK-p[1600, 24], a rate of 1088 bits

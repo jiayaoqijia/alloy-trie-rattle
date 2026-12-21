@@ -1,3 +1,6 @@
+-- Copyright 2026 The evm-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
 -- Checks of the spec itself. `rotl` moves bits as it should, its tables are what the algorithms of FIPS 202
 -- give, and its digests are known ones. All but the first hold by computing.
 

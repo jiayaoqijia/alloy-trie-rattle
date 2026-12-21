@@ -1,3 +1,6 @@
+// Copyright 2026 The evm-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Keccak-256, the hash function of Ethereum, proved to compute what `specs/Lib.antt` defines
 //!
 //! That file is the sponge of FIPS 202 with Ethereum's padding. Nothing here panics, and everything ends.

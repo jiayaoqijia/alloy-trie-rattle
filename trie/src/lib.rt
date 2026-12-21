@@ -1,3 +1,6 @@
+// Copyright 2026 The evm-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! The root of a Merkle Patricia trie, which names all of its keys and values in 32 bytes
 #![targets("x86_64-linux")]
 #![total]

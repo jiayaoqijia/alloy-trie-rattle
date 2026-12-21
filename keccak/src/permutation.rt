@@ -1,3 +1,6 @@
+// Copyright 2026 The evm-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! The permutation of a state, KECCAK-f[1600]. Lane (x, y) of a state is at `5 * y + x`.
 
 const ROUND_CONSTANTS: [u64; 24] = [
